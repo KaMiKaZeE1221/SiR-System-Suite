@@ -160,7 +160,7 @@ fn write_window_state(state: &WinState) {
 pub struct App {
     core: Shared,
     kit: Kit,
-    instance: Arc<InstanceGuard>,
+    instance: Option<Arc<InstanceGuard>>,
     tx: Sender<UiMsg>,
     rx: Receiver<UiMsg>,
     tray: Option<Tray>,
@@ -207,8 +207,8 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, core: Shared, instance: InstanceGuard, start_hidden: bool, start_minimized: bool, saved: Option<WinState>) -> App {
-        let ctx = cc.egui_ctx.clone();
+    pub fn new(ctx: &egui::Context, core: Shared, instance: Option<InstanceGuard>, start_hidden: bool, start_minimized: bool, saved: Option<WinState>) -> App {
+        let ctx = ctx.clone();
         theme::install_fonts(&ctx);
         let s = core.settings();
         let pal = Pal::from_settings(&s);
@@ -219,9 +219,8 @@ impl App {
         core.set_repaint(Arc::new(move || repaint_ctx.request_repaint()));
 
         // Second-instance and installer signals.
-        let instance = Arc::new(instance);
-        {
-            let instance = instance.clone();
+        let instance = instance.map(Arc::new);
+        if let Some(instance) = instance.clone() {
             let tx = tx.clone();
             let ctx = ctx.clone();
             std::thread::spawn(move || loop {
@@ -312,6 +311,10 @@ impl App {
 
     /// `applyWindowPreferences()` in main.js.
     fn apply_window_preferences(&mut self, ctx: &egui::Context) {
+        if bus::embedded() {
+            // Inside SiR System Suite the shell owns always-on-top, the tray and sign-in launch.
+            return;
+        }
         if self.applied_on_top != Some(self.s.always_on_top) {
             self.applied_on_top = Some(self.s.always_on_top);
             ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if self.s.always_on_top {
@@ -769,11 +772,19 @@ impl App {
         self.kit.bg(ui, rect, 0.0, &layers, None);
     }
 
-    fn topbar(&mut self, ui: &mut Ui, rect: Rect) {
+    /// `embedded`: inside the suite only the right-hand actions (live chip, web
+    /// dashboard, pause) are drawn; the suite owns the brand and window controls.
+    fn topbar(&mut self, ui: &mut Ui, rect: Rect, embedded: bool) {
         let ctx = ui.ctx().clone();
         let p = self.kit.pal.clone();
         ui.painter().rect_filled(rect, 0.0, p.bg.fade(0.72).c32());
         self.kit.hline(ui, rect.left(), rect.right(), rect.bottom() - 1.0);
+        if embedded {
+            let cy = rect.center().y;
+            let pause_r = Rect::from_center_size(Pos2::new(rect.right() - 18.0 - 15.0, cy), Vec2::splat(30.0));
+            self.topbar_actions(ui, &ctx, pause_r, cy);
+            return;
+        }
 
         // Drag region first, so buttons painted later win the hit test.
         let drag = ui.interact(rect, Id::new("topbar-drag"), Sense::click_and_drag());
@@ -828,8 +839,15 @@ impl App {
             self.quit();
         }
 
-        let paused = self.core.paused();
         let pause_r = Rect::from_center_size(Pos2::new(minr.left() - 4.0 - 10.0 - 15.0, cy), Vec2::splat(30.0));
+        self.topbar_actions(ui, &ctx, pause_r, cy);
+    }
+
+    /// Pause button, web dashboard button and the LIVE / PAUSED chip, right to left
+    /// from `pause_r`.
+    fn topbar_actions(&mut self, ui: &mut Ui, ctx: &egui::Context, pause_r: Rect, cy: f32) {
+        let p = self.kit.pal.clone();
+        let paused = self.core.paused();
         let resp = self.kit.icon_btn(ui, pause_r, Id::new("btn-pause-top"), if paused { Icon::Play } else { Icon::Pause }, 15.0, p.muted, p.text, p.muted.fade(0.12), 8.0);
         if resp.on_hover_text(if paused { "Resume monitoring" } else { "Pause monitoring" }).clicked() {
             self.core.toggle_pause();
@@ -868,7 +886,7 @@ impl App {
             "Web dashboard is starting (click for details)"
         };
         if web_resp.on_hover_text(title).clicked() {
-            self.web_quick(&ctx);
+            self.web_quick(ctx);
         }
 
         // Live chip
@@ -1262,7 +1280,7 @@ impl eframe::App for App {
                 tray.pause.set_text(if paused { "Resume monitoring" } else { "Pause monitoring" });
             }
         }
-        if ctx.input(|i| i.viewport().close_requested()) {
+        if !bus::embedded() && ctx.input(|i| i.viewport().close_requested()) {
             self.quit();
         }
     }
@@ -1299,11 +1317,78 @@ impl eframe::App for App {
 
         self.sidebar(ui, side);
         self.main_area(ui, main);
-        self.topbar(ui, top);
+        self.topbar(ui, top, false);
         self.overlays(ui, full);
         self.shortcuts(&ctx);
         self.resize_edges(ui, full);
+        self.schedule_repaint(&ctx);
+    }
 
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        let c = self.kit.pal.bg;
+        [c.r, c.g, c.b, 1.0]
+    }
+
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.shutdown();
+    }
+}
+
+impl App {
+    /// Background work for one frame; runs every frame inside the suite, also while
+    /// another part's page is on screen.
+    pub fn tick(&mut self, ctx: &egui::Context) {
+        self.handle_messages(ctx);
+        self.sync_settings(ctx);
+        self.receive_updates(ctx);
+    }
+
+    /// Inside SiR System Suite: the active view with its action bar, dialogs and
+    /// toasts. The suite shell draws the title bar, navigation and resize edges.
+    pub fn draw_embedded(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        self.kit.begin_frame();
+        theme::apply_visuals(&ctx, &self.kit.pal);
+        let full = ui.max_rect();
+        self.paint_background(ui, full);
+        let top = Rect::from_min_max(full.min, Pos2::new(full.right(), full.top() + 50.0));
+        let main = Rect::from_min_max(Pos2::new(full.left(), top.bottom()), full.max);
+        self.main_area(ui, main);
+        self.topbar(ui, top, true);
+        self.overlays(ui, ctx.content_rect());
+        self.shortcuts(&ctx);
+        self.schedule_repaint(&ctx);
+    }
+
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    /// Opens a view (the suite's navigation).
+    pub fn open_view(&mut self, view: View, ctx: &egui::Context) {
+        if self.view != view {
+            self.set_view(view, ctx);
+        }
+    }
+
+    /// Saves the window state and stops probing, logging and the web dashboard.
+    pub fn shutdown(&mut self) {
+        if !self.exiting {
+            self.exiting = true;
+            if !bus::embedded() {
+                if let Some(state) = self.current_state() {
+                    write_window_state(&state);
+                }
+            }
+            self.core.shutdown();
+        }
+    }
+
+    fn schedule_repaint(&mut self, ctx: &egui::Context) {
         // Clock and animations.
         let now = ctx.input(|i| i.time);
         let mut next = Duration::from_millis(1000 - (now_ms() % 1000).max(0) as u64 + 5);
@@ -1327,25 +1412,6 @@ impl eframe::App for App {
             ctx.request_repaint();
         } else {
             ctx.request_repaint_after(next);
-        }
-    }
-
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        let c = self.kit.pal.bg;
-        [c.r, c.g, c.b, 1.0]
-    }
-
-    fn persist_egui_memory(&self) -> bool {
-        false
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if !self.exiting {
-            self.exiting = true;
-            if let Some(state) = self.current_state() {
-                write_window_state(&state);
-            }
-            self.core.shutdown();
         }
     }
 }

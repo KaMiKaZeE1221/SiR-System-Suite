@@ -1,0 +1,492 @@
+//! SiR System Suite shell: one navigation for the System Monitor, Task Manager and
+//! Latency Monitor parts, plus the suite's own state and first-launch migration.
+//!
+//! The System Monitor part owns the window (title bar, tray, single instance,
+//! overlay, watchdog), as it did as its own app. The Task Manager and Latency
+//! Monitor parts run embedded: they keep all their pages and background work,
+//! and the shell decides which part's page is on screen.
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui::{self, Align2, Color32, CornerRadius, Id, Pos2, Rect, Sense, Stroke, Vec2};
+use serde::{Deserialize, Serialize};
+
+use crate::{NativeMonitorApp, View};
+
+/// One entry in the suite navigation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum SuitePage {
+    Dashboard,
+    FanControl,
+    Processes,
+    Performance,
+    AppHistory,
+    Users,
+    Details,
+    Services,
+    Latency,
+    Targets,
+    Logging,
+    NetworkControl,
+    MonitorSettings,
+    SystemSettings,
+    NetworkSettings,
+}
+
+/// Which part draws the content area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    Monitor,
+    Tasks,
+    Latency,
+}
+
+impl SuitePage {
+    pub fn part(self) -> Part {
+        match self {
+            Self::Dashboard | Self::FanControl | Self::MonitorSettings => Part::Monitor,
+            Self::Processes
+            | Self::Performance
+            | Self::AppHistory
+            | Self::Users
+            | Self::Details
+            | Self::Services
+            | Self::NetworkControl
+            | Self::SystemSettings => Part::Tasks,
+            Self::Latency | Self::Targets | Self::Logging | Self::NetworkSettings => Part::Latency,
+        }
+    }
+
+    fn task_page(self) -> Option<taskmgr::Page> {
+        Some(match self {
+            Self::Processes => taskmgr::Page::Processes,
+            Self::Performance => taskmgr::Page::Performance,
+            Self::AppHistory => taskmgr::Page::History,
+            Self::Users => taskmgr::Page::Users,
+            Self::Details => taskmgr::Page::Details,
+            Self::Services => taskmgr::Page::Services,
+            Self::NetworkControl => taskmgr::Page::Network,
+            Self::SystemSettings => taskmgr::Page::Settings,
+            _ => return None,
+        })
+    }
+
+    fn latency_view(self) -> Option<latency::View> {
+        Some(match self {
+            Self::Latency => latency::View::Overview,
+            Self::Targets => latency::View::Targets,
+            Self::Logging => latency::View::Logging,
+            Self::NetworkSettings => latency::View::Settings,
+            _ => return None,
+        })
+    }
+
+    /// Bootstrap icon and label.
+    fn nav(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Dashboard => ("\u{F580}", "Dashboard"),
+            Self::FanControl => ("\u{F670}", "Fan Control"),
+            Self::Processes => ("\u{F6D2}", "Processes"),
+            Self::Performance => ("\u{F673}", "Performance"),
+            Self::AppHistory => ("\u{F292}", "App history"),
+            Self::Users => ("\u{F4CF}", "Users"),
+            Self::Details => ("\u{F477}", "Details"),
+            Self::Services => ("\u{F3E3}", "Services"),
+            Self::Latency => ("\u{F1D6}", "Latency"),
+            Self::Targets => ("\u{F1DE}", "Targets"),
+            Self::Logging => ("\u{F444}", "Logging"),
+            Self::NetworkControl => ("\u{F53B}", "Network Control"),
+            Self::MonitorSettings => ("\u{F56B}", "Monitor"),
+            Self::SystemSettings => ("\u{F6A6}", "System"),
+            Self::NetworkSettings => ("\u{F3EF}", "Network"),
+        }
+    }
+}
+
+const GROUPS: [(&str, &[SuitePage]); 4] = [
+    ("MONITOR", &[SuitePage::Dashboard, SuitePage::FanControl]),
+    (
+        "SYSTEM",
+        &[
+            SuitePage::Processes,
+            SuitePage::Performance,
+            SuitePage::AppHistory,
+            SuitePage::Users,
+            SuitePage::Details,
+            SuitePage::Services,
+        ],
+    ),
+    (
+        "NETWORK",
+        &[SuitePage::Latency, SuitePage::Targets, SuitePage::Logging, SuitePage::NetworkControl],
+    ),
+    (
+        "SETTINGS",
+        &[SuitePage::MonitorSettings, SuitePage::SystemSettings, SuitePage::NetworkSettings],
+    ),
+];
+
+/// `%APPDATA%\SiR System Suite\suite.json`: the shell's own choices.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct SuiteState {
+    pub page: SuitePage,
+    pub nav_collapsed: bool,
+}
+
+impl Default for SuiteState {
+    fn default() -> Self {
+        Self { page: SuitePage::Dashboard, nav_collapsed: false }
+    }
+}
+
+impl SuiteState {
+    fn path() -> PathBuf {
+        crate::platform::suite_dir().join("suite.json")
+    }
+
+    pub fn load() -> Self {
+        std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let path = Self::path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(text) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+}
+
+/// The parts' settings folders inside the suite folder.
+pub(crate) fn tasks_dir() -> PathBuf {
+    crate::platform::suite_dir().join("tasks")
+}
+
+pub(crate) fn latency_dir() -> PathBuf {
+    crate::platform::suite_dir().join("latency")
+}
+
+/// Called once at start-up, before any part reads its settings: the parts run
+/// embedded, each with its own folder inside the suite folder, and on the first
+/// launch those folders are filled from the separately installed apps.
+pub(crate) fn prepare() {
+    bus::set_embedded(true);
+    taskmgr::set_config_dir(tasks_dir());
+    migrate_first_launch();
+}
+
+/// Copies settings from the three separate apps the first time each part starts.
+/// The originals are never changed, and a part that already has settings in the
+/// suite folder is left alone.
+fn migrate_first_launch() {
+    let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) else {
+        return;
+    };
+    if std::env::var_os("SIR_SUITE_USER_DATA").is_some_and(|value| !value.is_empty()) {
+        // Test runs use a scratch folder and never import the user's settings.
+        return;
+    }
+    // System Monitor 2.x (native), its settings, behaviour and sensor catalog.
+    copy_part(
+        &[appdata.join("com.sir.systemmonitor.native")],
+        &crate::platform::config_dir(),
+        "native-settings.json",
+        &["Logs", "Recovery", "cache"],
+    );
+    // Task Manager 1.x (and Pulse before it).
+    copy_part(
+        &[appdata.join("SiR Task Manager"), appdata.join("Pulse")],
+        &tasks_dir(),
+        "ui-settings.json",
+        &[],
+    );
+    // Latency Monitor 1.4+ (and NetPulse before it). Log files stay where they are.
+    copy_part(
+        &[appdata.join("SiR Latency Monitor"), appdata.join("NetPulse")],
+        &latency_dir(),
+        "settings.json",
+        &["logs"],
+    );
+}
+
+fn copy_part(sources: &[PathBuf], target: &Path, marker: &str, skip: &[&str]) {
+    if target.join(marker).exists() {
+        return;
+    }
+    let Some(source) = sources.iter().find(|folder| folder.join(marker).is_file()) else {
+        return;
+    };
+    let _ = copy_tree(source, target, skip);
+}
+
+fn copy_tree(from: &Path, to: &Path, skip: &[&str]) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if skip.iter().any(|skipped| name.to_string_lossy().eq_ignore_ascii_case(skipped)) {
+            continue;
+        }
+        let target = to.join(&name);
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_tree(&entry.path(), &target, &[])?;
+        } else if kind.is_file() && !target.exists() {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+impl NativeMonitorApp {
+    /// The page currently on screen, as the navigation shows it.
+    pub(crate) fn current_page(&self) -> SuitePage {
+        match self.part {
+            Part::Monitor => {
+                if self.settings.settings_open {
+                    SuitePage::MonitorSettings
+                } else if self.view == View::FanControl {
+                    SuitePage::FanControl
+                } else {
+                    SuitePage::Dashboard
+                }
+            }
+            Part::Tasks => match self.tasks.page {
+                taskmgr::Page::Processes => SuitePage::Processes,
+                taskmgr::Page::Performance => SuitePage::Performance,
+                taskmgr::Page::History => SuitePage::AppHistory,
+                taskmgr::Page::Users => SuitePage::Users,
+                taskmgr::Page::Details => SuitePage::Details,
+                taskmgr::Page::Services => SuitePage::Services,
+                taskmgr::Page::Network => SuitePage::NetworkControl,
+                taskmgr::Page::Settings => SuitePage::SystemSettings,
+            },
+            Part::Latency => match self.latency.app.view() {
+                latency::View::Overview => SuitePage::Latency,
+                latency::View::Targets => SuitePage::Targets,
+                latency::View::Logging => SuitePage::Logging,
+                latency::View::Settings => SuitePage::NetworkSettings,
+            },
+        }
+    }
+
+    pub(crate) fn open_page(&mut self, ctx: &egui::Context, page: SuitePage) {
+        let part = page.part();
+        if part == Part::Monitor && self.part != Part::Monitor {
+            // The other parts set their own egui visuals while they were on screen.
+            self.appearance_key.clear();
+        }
+        self.part = part;
+        match page {
+            SuitePage::Dashboard => {
+                self.view = View::Dashboard;
+                if self.settings.settings_open {
+                    self.settings.settings_open = false;
+                    self.mark_dirty();
+                }
+            }
+            SuitePage::FanControl => {
+                self.view = View::FanControl;
+                if self.settings.settings_open {
+                    self.settings.settings_open = false;
+                    self.mark_dirty();
+                }
+            }
+            SuitePage::MonitorSettings => {
+                if !self.settings.settings_open {
+                    self.settings.settings_open = true;
+                    self.mark_dirty();
+                }
+            }
+            _ => {}
+        }
+        if let Some(task_page) = page.task_page() {
+            self.tasks.navigate(task_page);
+        }
+        if let Some(view) = page.latency_view() {
+            self.latency.app.open_view(view, ctx);
+        }
+        self.tasks.set_visible(self.part == Part::Tasks && !self.window_hidden);
+        self.suite_state.page = page;
+        self.suite_state.save();
+        ctx.request_repaint();
+    }
+
+    /// The navigation column on the left of every page.
+    pub(crate) fn suite_nav(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let theme = self.theme.clone();
+        let rect = ui.max_rect();
+        let painter = ui.painter().clone();
+        let collapsed = self.suite_state.nav_collapsed;
+        painter.rect_filled(rect, 0.0, theme.header_bg);
+        painter.vline(
+            rect.right() - 0.5,
+            rect.top()..=rect.bottom(),
+            Stroke::new(1.0, theme.title_sep),
+        );
+
+        // Brand
+        let brand_h = 78.0;
+        let mark_size = 34.0;
+        let mark = Rect::from_center_size(
+            Pos2::new(
+                if collapsed { rect.center().x } else { rect.left() + 16.0 + mark_size / 2.0 },
+                rect.top() + brand_h / 2.0,
+            ),
+            Vec2::splat(mark_size),
+        );
+        if let Some(logo) = &self.logo {
+            painter.image(
+                logo.id(),
+                mark,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        if !collapsed {
+            let x = mark.right() + 10.0;
+            painter.text(
+                Pos2::new(x, mark.center().y - 8.0),
+                Align2::LEFT_CENTER,
+                "SiR",
+                crate::theme::Theme::fixed_bold(16.0),
+                theme.title,
+            );
+            painter.text(
+                Pos2::new(x, mark.center().y + 9.0),
+                Align2::LEFT_CENTER,
+                "SYSTEM SUITE",
+                crate::theme::Theme::fixed_semibold(10.5),
+                theme.muted,
+            );
+        }
+
+        let current = self.current_page();
+        let pad = if collapsed { 8.0 } else { 12.0 };
+        let (x0, x1) = (rect.left() + pad, rect.right() - pad);
+        let mut y = rect.top() + brand_h + 4.0;
+        let footer_h = 44.0;
+        let items_bottom = rect.bottom() - footer_h;
+        let mut clicked = None;
+        let item_h = 34.0;
+        for (caption, pages) in GROUPS {
+            if collapsed {
+                painter.hline(x0 + 6.0..=x1 - 6.0, y + 6.0, Stroke::new(1.0, theme.row_sep));
+                y += 12.0;
+            } else {
+                painter.text(
+                    Pos2::new(x0 + 8.0, y + 10.0),
+                    Align2::LEFT_CENTER,
+                    caption,
+                    crate::theme::Theme::fixed_bold(10.0),
+                    theme.muted,
+                );
+                y += 24.0;
+            }
+            for &page in pages {
+                if y + item_h > items_bottom {
+                    break;
+                }
+                let item = Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x1, y + item_h));
+                let id = Id::new(("suite-nav", page as u8));
+                let response = ui.interact(item, id, Sense::click());
+                let active = page == current;
+                let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), 0.12);
+                if active {
+                    painter.rect_filled(item, CornerRadius::same(8), theme.accent.gamma_multiply(0.18));
+                    painter.rect_filled(
+                        Rect::from_min_max(
+                            Pos2::new(rect.left() + 2.0, item.top() + 8.0),
+                            Pos2::new(rect.left() + 5.0, item.bottom() - 8.0),
+                        ),
+                        CornerRadius::same(2),
+                        theme.accent,
+                    );
+                } else if hover > 0.0 {
+                    painter.rect_filled(
+                        item,
+                        CornerRadius::same(8),
+                        theme.muted.gamma_multiply(0.12 * hover),
+                    );
+                }
+                let (glyph, label) = page.nav();
+                let fg = if active { theme.title } else { crate::kit::mix(theme.muted, theme.text, hover) };
+                let icon_color = if active { theme.accent_light } else { fg };
+                let icon_x = if collapsed { item.center().x } else { item.left() + 18.0 };
+                painter.text(
+                    Pos2::new(icon_x, item.center().y),
+                    Align2::CENTER_CENTER,
+                    glyph,
+                    crate::theme::Theme::fixed_icon(16.0),
+                    icon_color,
+                );
+                if !collapsed {
+                    painter.text(
+                        Pos2::new(item.left() + 38.0, item.center().y),
+                        Align2::LEFT_CENTER,
+                        label,
+                        crate::theme::Theme::fixed_semibold(13.0),
+                        fg,
+                    );
+                }
+                if response.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let response = if collapsed { response.on_hover_text(label) } else { response };
+                if response.clicked() {
+                    clicked = Some(page);
+                }
+                y += item_h + 2.0;
+            }
+            y += 4.0;
+        }
+
+        // Footer: collapse / expand.
+        let toggle = Rect::from_center_size(
+            Pos2::new(if collapsed { rect.center().x } else { x0 + 16.0 }, rect.bottom() - footer_h / 2.0),
+            Vec2::splat(30.0),
+        );
+        let response = ui.interact(toggle, Id::new("suite-nav-toggle"), Sense::click());
+        if response.hovered() {
+            painter.rect_filled(toggle, CornerRadius::same(8), theme.muted.gamma_multiply(0.14));
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        painter.text(
+            toggle.center(),
+            Align2::CENTER_CENTER,
+            if collapsed { "\u{F280}" } else { "\u{F27F}" },
+            crate::theme::Theme::fixed_icon(14.0),
+            theme.muted,
+        );
+        if !collapsed {
+            painter.text(
+                Pos2::new(x1 - 4.0, toggle.center().y),
+                Align2::RIGHT_CENTER,
+                format!("v{}", env!("CARGO_PKG_VERSION")),
+                crate::theme::Theme::fixed_semibold(10.5),
+                theme.muted,
+            );
+        }
+        if response
+            .on_hover_text(if collapsed { "Expand navigation" } else { "Collapse navigation" })
+            .clicked()
+        {
+            self.suite_state.nav_collapsed = !collapsed;
+            self.suite_state.save();
+        }
+        if let Some(page) = clicked {
+            self.open_page(&ctx, page);
+        }
+    }
+
+    pub(crate) fn nav_width(&self) -> f32 {
+        if self.suite_state.nav_collapsed { 60.0 } else { 212.0 }
+    }
+}

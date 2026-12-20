@@ -573,7 +573,7 @@ pub fn install_fonts(ctx: &egui::Context, family: &str, overlay_family: &str) {
     {
         families.insert(FontFamily::Monospace, monospace);
     }
-    ctx.set_fonts(definitions);
+    bus::fonts::set_part(ctx, "monitor", definitions);
 }
 
 // ---------------------------------------------------------------------------

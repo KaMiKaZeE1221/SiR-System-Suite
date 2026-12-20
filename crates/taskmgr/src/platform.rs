@@ -27,8 +27,19 @@ pub fn test_profile_dir() -> Option<PathBuf> {
     std::env::var_os("SIR_TASK_MANAGER_USER_DATA").filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
+static SUITE_CONFIG_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Inside SiR System Suite the settings live in the suite's own folder, so they
+/// never mix with a separately installed SiR Task Manager.
+pub fn set_config_dir(dir: PathBuf) {
+    let _ = SUITE_CONFIG_DIR.set(dir);
+}
+
 /// `%APPDATA%\SiR Task Manager`.
 pub fn config_dir() -> PathBuf {
+    if let Some(dir) = SUITE_CONFIG_DIR.get() {
+        return dir.clone();
+    }
     if let Some(dir) = test_profile_dir() {
         return dir;
     }

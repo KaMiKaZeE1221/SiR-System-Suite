@@ -16,6 +16,37 @@ mod web_history;
 use eframe::egui;
 use platform::InstanceGuard;
 
+pub use ui::View;
+
+/// The Latency Monitor part inside SiR System Suite: its probe runtime and its UI.
+pub struct LatencyPart {
+    pub app: ui::App,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl LatencyPart {
+    /// Starts probing with the settings in `data_dir` (the suite's latency folder).
+    pub fn new(ctx: &egui::Context, data_dir: std::path::PathBuf) -> Self {
+        core::set_user_data_dir(data_dir);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("sir-latency-worker")
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        let core = core::Core::start(runtime.handle().clone());
+        let app = ui::App::new(ctx, core, None, false, false, None);
+        Self { app, runtime: Some(runtime) }
+    }
+
+    pub fn shutdown(&mut self) {
+        self.app.shutdown();
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_timeout(std::time::Duration::from_millis(500));
+        }
+    }
+}
+
 fn window_icon() -> Option<egui::IconData> {
     // Use the largest PNG frame inside the bundled .ico for the title bar and taskbar.
     let bytes: &[u8] = include_bytes!("../assets/icon.ico");
@@ -102,7 +133,7 @@ pub fn standalone_main() -> eframe::Result {
     let creator = |parts: std::rc::Rc<std::cell::RefCell<Option<(core::Shared, InstanceGuard)>>>| -> eframe::AppCreator<'static> {
         Box::new(move |cc| {
             let (core, instance) = parts.borrow_mut().take().ok_or("app already created")?;
-            Ok(Box::new(ui::App::new(cc, core, instance, start_hidden, start_minimized && !start_hidden, saved)))
+            Ok(Box::new(ui::App::new(&cc.egui_ctx, core, Some(instance), start_hidden, start_minimized && !start_hidden, saved)))
         })
     };
     // Direct3D 11 needs far less video memory than OpenGL (on AMD the OpenGL

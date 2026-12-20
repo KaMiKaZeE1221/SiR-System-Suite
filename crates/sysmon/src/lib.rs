@@ -16,11 +16,11 @@ mod models {
 
 /// Product identity used by the modules shared with the Tauri compatibility build.
 pub(crate) mod branding {
-    pub const APP_NAME: &str = "SiR System Monitor Native";
+    pub const APP_NAME: &str = "SiR System Suite";
     pub const BACKEND: &str = "Native Rust (egui/OpenGL, no WebView2)";
-    pub const STARTUP_VALUE_NAME: &str = "SiR System Monitor Native";
-    pub const USER_AGENT: &str = "SiR-System-Monitor-Native";
-    pub const SUPPORT_BUNDLE_PREFIX: &str = "SiR-System-Monitor-Native-Support";
+    pub const STARTUP_VALUE_NAME: &str = "SiR System Suite";
+    pub const USER_AGENT: &str = "SiR-System-Suite";
+    pub const SUPPORT_BUNDLE_PREFIX: &str = "SiR-System-Suite-Support";
 }
 
 #[allow(dead_code)]
@@ -49,6 +49,7 @@ mod motion;
 mod overlay;
 mod ping;
 mod platform;
+mod suite;
 mod theme;
 mod ui_dashboard;
 mod ui_dialogs;
@@ -544,6 +545,12 @@ struct NativeMonitorApp {
     overlay_shrink_since: Option<Instant>,
     overlay_monitors: Vec<platform::Monitor>,
     overlay_monitors_at: Option<Instant>,
+
+    // SiR System Suite: the other parts and the shell's navigation.
+    part: suite::Part,
+    suite_state: suite::SuiteState,
+    tasks: taskmgr::PulseApp,
+    latency: latency::LatencyPart,
 }
 
 impl NativeMonitorApp {
@@ -632,7 +639,14 @@ impl NativeMonitorApp {
         let history_capacity = history_capacity(&settings);
         let show_guide = settings.show_setup_guide;
         let ping_host_draft = settings.ping_host.clone();
+        let tasks = taskmgr::PulseApp::new_embedded(&ctx);
+        let latency = latency::LatencyPart::new(&ctx, suite::latency_dir());
+        let suite_state = suite::SuiteState::load();
         let mut app = Self {
+            part: suite::Part::Monitor,
+            suite_state,
+            tasks,
+            latency,
             history: HistoryStore::new(history_capacity),
             window_hidden: start_hidden && tray.is_some(),
             minimize_hook: false,
@@ -716,6 +730,8 @@ impl NativeMonitorApp {
             overlay_monitors_at: None,
         };
         app.apply_appearance(&ctx);
+        let page = app.suite_state.page;
+        app.open_page(&ctx, page);
         if start_hidden && app._tray.is_none() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         }
@@ -1265,6 +1281,8 @@ impl NativeMonitorApp {
         self.discord.disconnect();
         self.pinger.stop();
         self.collector.shutdown();
+        self.tasks.shutdown();
+        self.latency.shutdown();
         if let Some(watchdog) = &self.watchdog {
             watchdog.stop();
         }
@@ -1689,6 +1707,10 @@ impl eframe::App for NativeMonitorApp {
         self.receive_updates();
         self.handle_events(ctx);
         self.handle_window_state(ctx);
+        // The other parts keep working while their pages are off screen.
+        self.tasks.set_visible(self.part == suite::Part::Tasks && !self.window_hidden);
+        self.tasks.tick(ctx);
+        self.latency.app.tick(ctx);
         if let Some(at) = self.trim_at {
             let now = Instant::now();
             if now >= at {
@@ -1732,7 +1754,48 @@ impl eframe::App for NativeMonitorApp {
         let ctx = ui.ctx().clone();
         self.apply_appearance(&ctx);
 
+        egui::Panel::left("suite-nav")
+            .exact_size(self.nav_width())
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(self.theme.header_bg))
+            .show(ui, |ui| self.suite_nav(ui));
+        match self.part {
+            suite::Part::Monitor => self.monitor_ui(ui),
+            suite::Part::Tasks => {
+                ui.push_id("suite-tasks", |ui| self.tasks.draw_embedded(ui));
+            }
+            suite::Part::Latency => {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new())
+                    .show(ui, |ui| self.latency.app.draw_embedded(ui));
+            }
+        }
+        // System Monitor dialogs, notices and the overlay belong to the whole suite.
+        self.dialogs(&ctx);
+        self.toast(&ctx);
+        self.overlay(&ctx);
+    }
 
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // eframe also uses this colour when Windows asks the overlay window to redraw
+        // itself, so it must stay transparent or the overlay flashes a solid background.
+        // The main window's panels paint their own opaque background.
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.shutdown();
+    }
+}
+
+impl NativeMonitorApp {
+    /// The System Monitor part's page: settings panel, header and dashboard or Fan Control.
+    fn monitor_ui(&mut self, ui: &mut egui::Ui) {
         if self.settings.settings_open {
             egui::Panel::left("sir-settings")
                 .exact_size(505.0)
@@ -1768,24 +1831,6 @@ impl eframe::App for NativeMonitorApp {
                 View::Dashboard => self.dashboard(ui),
                 View::FanControl => self.fan_control(ui),
             });
-        self.dialogs(&ctx);
-        self.toast(&ctx);
-        self.overlay(&ctx);
-    }
-
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        // eframe also uses this colour when Windows asks the overlay window to redraw
-        // itself, so it must stay transparent or the overlay flashes a solid background.
-        // The main window's panels paint their own opaque background.
-        [0.0, 0.0, 0.0, 0.0]
-    }
-
-    fn persist_egui_memory(&self) -> bool {
-        false
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.shutdown();
     }
 }
 
@@ -1862,7 +1907,7 @@ fn create_tray(ctx: &egui::Context, sender: Sender<UiEvent>) -> Option<TrayHandl
         Icon, MouseButton, TrayIconBuilder, TrayIconEvent,
         menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
     };
-    let show = MenuItem::new("Open SiR System Monitor", true, None);
+    let show = MenuItem::new("Open SiR System Suite", true, None);
     let overlay = MenuItem::new("Toggle overlay", true, None);
     let quit = MenuItem::new("Quit", true, None);
     let menu = Menu::new();
@@ -1875,7 +1920,7 @@ fn create_tray(ctx: &egui::Context, sender: Sender<UiEvent>) -> Option<TrayHandl
         .with_menu(Box::new(menu))
         // Left click does nothing; double-click opens the app and right click shows the menu.
         .with_menu_on_left_click(false)
-        .with_tooltip("SiR System Monitor");
+        .with_tooltip("SiR System Suite");
     if let Some(icon) = icon {
         builder = builder.with_icon(icon);
     }
@@ -1955,7 +2000,7 @@ fn sensor_host_directory() -> Option<PathBuf> {
         }
     }
     let development = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../sensor-host/bin")
+        .join("../../sensor-host/bin")
         .canonicalize()
         .ok();
     development.filter(|directory| directory.join("SiR.SensorHost.exe").is_file())
@@ -1985,6 +2030,7 @@ pub fn standalone_main() -> eframe::Result {
         platform::signal_existing_quit();
         return Ok(());
     }
+    suite::prepare();
 
     let elevation_attempted = has("--sir-elevation-relaunch-attempted");
     let handoff = has("--sir-session-handoff");
@@ -2083,9 +2129,9 @@ fn run(
             platform::WINDOW_TITLE,
             env!("CARGO_PKG_VERSION")
         ))
-        .with_app_id("com.sir.systemmonitor.native")
+        .with_app_id("com.sir.systemsuite")
         .with_inner_size([1600.0, 940.0])
-        .with_min_inner_size([960.0, 600.0])
+        .with_min_inner_size([1280.0, 720.0])
         // The GL surface is created with an alpha channel only when the root window is
         // transparent; without it the overlay window shows a dark box behind its text.
         // The root still paints an opaque background (see `clear_color`).
@@ -2118,7 +2164,7 @@ fn run(
     }
     let fallback_bridge = Arc::clone(&bridge);
     let result = eframe::run_native(
-        "SiR System Monitor Native",
+        "SiR System Suite",
         options,
         Box::new(move |context| {
             Ok(Box::new(NativeMonitorApp::new(

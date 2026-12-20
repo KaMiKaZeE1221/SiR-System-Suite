@@ -430,26 +430,41 @@ pub struct PulseApp {
     started_at: Instant,
     start_hidden: bool,
     always_on_top_applied: Option<bool>,
-    _instance: Arc<InstanceGuard>,
+    _instance: Option<Arc<InstanceGuard>>,
+    /// Inside SiR System Suite: whether one of this part's pages is on screen.
+    pub visible: bool,
 }
 
 impl PulseApp {
+    /// The Task Manager part inside SiR System Suite: no tray, instance lock or window
+    /// chrome of its own (the suite shell owns those).
+    pub fn new_embedded(ctx: &egui::Context) -> Self {
+        let config_dir = crate::platform::config_dir();
+        let _ = std::fs::create_dir_all(&config_dir);
+        let settings = UiSettings::load(&config_dir);
+        let behavior = Behavior::load(&config_dir);
+        let shared = Shared::new(config_dir, &settings);
+        let mut app = Self::new(ctx, shared, settings, behavior, None, false);
+        app.visible = false;
+        app
+    }
+
     pub fn new(
-        context: &eframe::CreationContext<'_>,
+        egui_ctx: &egui::Context,
         shared: Arc<Shared>,
         settings: UiSettings,
         behavior: Behavior,
-        instance: Arc<InstanceGuard>,
+        instance: Option<Arc<InstanceGuard>>,
         start_hidden: bool,
     ) -> Self {
-        crate::theme::install_fonts(&context.egui_ctx);
+        crate::theme::install_fonts(egui_ctx);
         let backend = Backend::new(shared);
-        backend.set_context(context.egui_ctx.clone());
+        backend.set_context(egui_ctx.clone());
         let (ui_sender, ui_events) = std::sync::mpsc::channel();
-        {
+        if let Some(instance) = &instance {
             let sender = ui_sender.clone();
-            let ctx = context.egui_ctx.clone();
-            let guard = Arc::clone(&instance);
+            let ctx = egui_ctx.clone();
+            let guard = Arc::clone(instance);
             std::thread::spawn(move || {
                 loop {
                     if guard.wait_for_show(250) {
@@ -466,7 +481,7 @@ impl PulseApp {
             });
         }
         let theme = Theme::from_settings(&settings);
-        let brand_icon = Some(crate::widgets::texture(&context.egui_ctx, "pulse-mark", &crate::icons::pulse_mark()));
+        let brand_icon = Some(crate::widgets::texture(egui_ctx, "pulse-mark", &crate::icons::pulse_mark()));
         let page = Page::from_key(&settings.last_page).unwrap_or(Page::Processes);
         let mut app = Self {
             theme,
@@ -561,12 +576,13 @@ impl PulseApp {
             start_hidden,
             always_on_top_applied: None,
             _instance: instance,
+            visible: true,
             backend,
             settings,
             behavior,
         };
         if start_hidden || app.behavior.minimize_to_tray {
-            app.create_tray(&context.egui_ctx);
+            app.create_tray(egui_ctx);
         }
         app.init();
         app
@@ -728,7 +744,19 @@ impl PulseApp {
     }
 
     pub fn document_hidden(&self) -> bool {
-        self.window_hidden || self.minimized
+        self.window_hidden || self.minimized || !self.visible
+    }
+
+    /// Inside the suite: the shell shows or hides this part's pages.
+    pub fn set_visible(&mut self, visible: bool) {
+        if self.visible == visible {
+            return;
+        }
+        let was_hidden = self.document_hidden();
+        self.visible = visible;
+        if was_hidden && !self.document_hidden() && self.page.is_live() {
+            self.refresh_snapshot(true, false);
+        }
     }
 
     /// `refreshSnapshot`; returns whether a request was started.
@@ -2366,7 +2394,7 @@ impl PulseApp {
     // -- window -----------------------------------------------------------------
 
     fn create_tray(&mut self, ctx: &egui::Context) {
-        if self.tray.is_some() {
+        if self.tray.is_some() || bus::embedded() {
             return;
         }
         use tray_icon::{
@@ -2474,6 +2502,21 @@ impl PulseApp {
                 UiEvent::Quit => self.quit(ctx),
             }
         }
+        if bus::embedded() {
+            // The suite shell owns closing, minimizing, the tray and always-on-top.
+            let (minimized, maximized, width) = ctx.input(|input| {
+                let viewport = input.viewport();
+                (viewport.minimized.unwrap_or(false), viewport.maximized.unwrap_or(false), input.content_rect().width())
+            });
+            self.maximized = maximized;
+            self.width = width;
+            let was_hidden = self.document_hidden();
+            self.minimized = minimized;
+            if was_hidden && !self.document_hidden() && self.page.is_live() {
+                self.refresh_snapshot(true, false);
+            }
+            return;
+        }
         let (close_requested, minimized, maximized, width) = ctx.input(|input| {
             let viewport = input.viewport();
             (
@@ -2560,6 +2603,32 @@ pub struct GpuView {
     pub core_clock: f64,
     pub memory_clock: f64,
     pub engines: Vec<GpuEngine>,
+}
+
+impl PulseApp {
+    /// Background work for one frame (events, schedule, toasts). Runs every frame,
+    /// also while the suite shows another part's page.
+    pub fn tick(&mut self, ctx: &egui::Context) {
+        while let Some(event) = self.backend.try_recv() {
+            self.handle_event(ctx, event);
+        }
+        self.handle_window_state(ctx);
+        self.drive_schedule(ctx);
+        let before = self.toasts.len();
+        self.toasts.retain(|toast| toast.created.elapsed() < toast.lifetime());
+        if let Some(next) = self.toasts.iter().map(|toast| toast.lifetime().saturating_sub(toast.created.elapsed())).min() {
+            ctx.request_repaint_after(next);
+        }
+        if before != self.toasts.len() {
+            ctx.request_repaint();
+        }
+    }
+
+    /// Orderly shutdown (network engine, watchers) when the suite closes.
+    pub fn shutdown(&mut self) {
+        self.exiting = true;
+        self.shared().shutdown();
+    }
 }
 
 impl eframe::App for PulseApp {

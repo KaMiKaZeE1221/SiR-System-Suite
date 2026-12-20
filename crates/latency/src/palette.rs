@@ -1,4 +1,4 @@
-﻿fn parse_hex(color: &str) -> (f64,f64,f64) {
+fn parse_hex(color: &str) -> (f64,f64,f64) {
     let mut v = color.trim().to_string();
     if v.len()==4 && v.starts_with('#') {
         let c: Vec<char> = v.chars().collect();

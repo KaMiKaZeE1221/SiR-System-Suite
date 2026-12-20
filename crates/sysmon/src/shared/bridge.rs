@@ -820,12 +820,7 @@ fn early_gpu_acceleration_disabled() -> bool {
     if gpu_acceleration_disabled_by_environment() {
         return true;
     }
-    let Some(app_data) = std::env::var_os("APPDATA") else {
-        return false;
-    };
-    let path = PathBuf::from(app_data)
-        .join("com.sir.systemmonitor.rustpreview")
-        .join("rust-app-behavior.json");
+    let path = crate::platform::config_dir().join("rust-app-behavior.json");
     load_json(&path)
         .and_then(|value| value.get("disableGpuAcceleration").and_then(Value::as_bool))
         .unwrap_or(false)

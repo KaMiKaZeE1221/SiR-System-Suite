@@ -106,8 +106,19 @@ fn appdata() -> PathBuf {
     std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
 }
 
+static SUITE_DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Inside SiR System Suite the settings live in the suite's own folder, apart
+/// from a separately installed SiR Latency Monitor.
+pub fn set_user_data_dir(dir: PathBuf) {
+    let _ = SUITE_DATA_DIR.set(dir);
+}
+
 /// %APPDATA%\SiR Latency Monitor: settings, window state and default logs.
 pub fn user_data_dir() -> PathBuf {
+    if let Some(dir) = SUITE_DATA_DIR.get() {
+        return dir.clone();
+    }
     data_override().unwrap_or_else(|| appdata().join(APP_NAME))
 }
 

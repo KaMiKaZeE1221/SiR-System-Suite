@@ -617,7 +617,7 @@ impl PulseApp {
         // Hex text input.
         let style = FieldStyle { fill: theme.surface2, border: theme.border, radius: 6.0, padding: 8.0, font_size: theme.overall };
         let mut text = if background { self.background_hex.clone() } else { self.accent_hex.clone() };
-        let response = w::text_input(ui, theme, Id::unique(("pulse-hex", background)), &mut text, "", field, style, egui::FontId::new(theme.overall, egui::FontFamily::Name("mono".into())), false, true);
+        let response = w::text_input(ui, theme, Id::unique(("pulse-hex", background)), &mut text, "", field, style, egui::FontId::new(theme.overall, egui::FontFamily::Name("tm-mono".into())), false, true);
         if text.len() > 7 {
             text.truncate(7);
         }

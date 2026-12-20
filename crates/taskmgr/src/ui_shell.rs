@@ -50,6 +50,18 @@ impl PulseApp {
         self.resize_edges(&ctx);
     }
 
+    /// Inside SiR System Suite: only the page, its dialogs and toasts. The suite
+    /// shell draws the title bar, navigation and resize edges.
+    pub fn draw_embedded(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        self.apply_style(&ctx);
+        self.keyboard(&ctx);
+        let theme = self.theme.clone();
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(theme.bg)).show(ui, |ui| self.content(ui));
+        self.overlays(&ctx);
+        self.toasts_layer(&ctx);
+    }
+
     fn apply_style(&self, ctx: &egui::Context) {
         let theme = &self.theme;
         let mut visuals = if theme.dark { egui::Visuals::dark() } else { egui::Visuals::light() };

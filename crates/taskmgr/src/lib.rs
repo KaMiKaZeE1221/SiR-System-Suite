@@ -25,7 +25,8 @@ use std::sync::Arc;
 
 use eframe::egui;
 
-use crate::app::PulseApp;
+pub use crate::app::{Page, PulseApp};
+pub use crate::platform::set_config_dir;
 use crate::backend::Shared;
 use crate::platform::InstanceGuard;
 use crate::settings::{Behavior, UiSettings};
@@ -33,6 +34,19 @@ use crate::settings::{Behavior, UiSettings};
 const START_MINIMIZED_FLAG: &str = "--start-minimized";
 const TASK_MANAGER_FLAG: &str = "--task-manager-replacement";
 const QUIT_FLAG: &str = "--sir-quit";
+
+/// The elevated scheduled task starts the network engine by running the app with
+/// `--start-engine <folder>`. Returns true when this run was such a request.
+pub fn handle_engine_request() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    let Some(position) = args.iter().position(|arg| arg == network::START_ENGINE_FLAG) else {
+        return false;
+    };
+    if let Some(folder) = args.get(position + 1) {
+        let _ = network::launch_engine_for_request(std::path::Path::new(folder));
+    }
+    true
+}
 
 fn window_icon() -> Option<egui::IconData> {
     let image = icons::pulse_mark();
@@ -109,7 +123,7 @@ pub fn standalone_main() -> eframe::Result {
             if start_minimized {
                 context.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
-            Ok(Box::new(PulseApp::new(context, shared, settings, behavior, instance, start_hidden)))
+            Ok(Box::new(PulseApp::new(&context.egui_ctx, shared, settings, behavior, Some(instance), start_hidden)))
         })
     };
     let renderer = renderer_choice();

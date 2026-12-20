@@ -264,7 +264,7 @@ fn engine_start_command(shared: &Shared) -> String {
 // prompt, because a task pointing at a user-writable executable would let anything
 // replace it and run elevated.
 
-pub const ENGINE_TASK_FOLDER: &str = r"\SiR Task Manager\";
+pub const ENGINE_TASK_FOLDER: &str = r"\SiR System Suite\";
 pub const ENGINE_TASK_NAME: &str = "Network Engine";
 pub const START_ENGINE_FLAG: &str = "--start-network-engine";
 
@@ -292,7 +292,7 @@ fn engine_task_registration(shared: &Shared) -> String {
         "try {{ $sirAction=New-ScheduledTaskAction -Execute {exe} -Argument {argument}; \
          $sirPrincipal=New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Highest; \
          $sirSettings=New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew; \
-         Register-ScheduledTask -TaskPath {folder} -TaskName {name} -Action $sirAction -Principal $sirPrincipal -Settings $sirSettings -Description 'Starts the SiR Task Manager WinDivert packet engine without a prompt.' -Force | Out-Null }} catch {{ }}",
+         Register-ScheduledTask -TaskPath {folder} -TaskName {name} -Action $sirAction -Principal $sirPrincipal -Settings $sirSettings -Description 'Starts the SiR System Suite WinDivert packet engine without a prompt.' -Force | Out-Null }} catch {{ }}",
         exe = ps_quote(&exe),
         argument = ps_quote(&argument),
         folder = ps_quote(ENGINE_TASK_FOLDER),

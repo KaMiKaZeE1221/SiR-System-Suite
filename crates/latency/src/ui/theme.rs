@@ -339,7 +339,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     if let Some(mono) = defs.families.get(&FontFamily::Name(family_name(Face::Mono, W::R400).into())).cloned() {
         defs.families.insert(FontFamily::Monospace, mono);
     }
-    ctx.set_fonts(defs);
+    bus::fonts::set_part(ctx, "latency", defs);
 }
 
 /// egui visuals that follow the palette (text edits, scroll bars, selection).

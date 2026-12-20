@@ -2,16 +2,25 @@
 
 use std::path::PathBuf;
 
-pub const WINDOW_TITLE: &str = "SiR System Monitor";
-const INSTANCE_MUTEX: &str = "Local\\SiR.SystemMonitor.Native.Instance";
-const QUIT_EVENT: &str = "Local\\SiR.SystemMonitor.Native.Quit";
-const SHOW_EVENT: &str = "Local\\SiR.SystemMonitor.Native.Show";
+pub const WINDOW_TITLE: &str = "SiR System Suite";
+const INSTANCE_MUTEX: &str = "Local\\SiR.SystemSuite.Instance";
+const QUIT_EVENT: &str = "Local\\SiR.SystemSuite.Quit";
+const SHOW_EVENT: &str = "Local\\SiR.SystemSuite.Show";
 
-pub fn config_dir() -> PathBuf {
+/// `%APPDATA%\SiR System Suite`: the whole suite's settings live here.
+pub fn suite_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("SIR_SUITE_USER_DATA").filter(|value| !value.is_empty()) {
+        return PathBuf::from(dir);
+    }
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("com.sir.systemmonitor.native")
+        .join("SiR System Suite")
+}
+
+/// The System Monitor part's settings (`%APPDATA%\SiR System Suite\monitor`).
+pub fn config_dir() -> PathBuf {
+    suite_dir().join("monitor")
 }
 
 pub fn user_folder(name: &str) -> PathBuf {

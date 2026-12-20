@@ -11,6 +11,7 @@ rust-version = "1.95"
 path = "src/lib.rs"
 
 [dependencies]
+bus = { path = "../bus" }
 eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "d3d11"] }
 resvg = { version = "0.45", default-features = false }
 serde = { version = "1", features = ["derive"] }

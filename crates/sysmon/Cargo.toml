@@ -10,6 +10,9 @@ rust-version = "1.95"
 path = "src/lib.rs"
 
 [dependencies]
+bus = { path = "../bus" }
+taskmgr = { path = "../taskmgr" }
+latency = { path = "../latency" }
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "default_fonts", "glow", "persistence", "wgpu_no_default_features"] }
 # Software rendering (Disable hardware acceleration) uses DirectX 12 WARP, which needs no GPU memory.
 wgpu = { version = "30", default-features = false, features = ["dx12", "std", "wgsl"] }

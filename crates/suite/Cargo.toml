@@ -15,7 +15,6 @@ path = "src/main.rs"
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "d3d11", "persistence", "wgpu_no_default_features"] }
 sysmon = { path = "../sysmon" }
 taskmgr = { path = "../taskmgr" }
-latency = { path = "../latency" }
 
 [build-dependencies]
 winresource = "0.1"

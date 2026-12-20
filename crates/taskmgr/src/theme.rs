@@ -174,9 +174,9 @@ impl Weight {
 
     fn family(self) -> &'static str {
         match self {
-            Weight::Regular => "regular",
-            Weight::Semibold => "semibold",
-            Weight::Bold => "bold",
+            Weight::Regular => "tm-regular",
+            Weight::Semibold => "tm-semibold",
+            Weight::Bold => "tm-bold",
         }
     }
 }
@@ -186,7 +186,7 @@ pub fn font(size: f32, weight: u32) -> FontId {
 }
 
 pub fn mono(size: f32) -> FontId {
-    FontId::new(size.max(1.0), FontFamily::Name("mono".into()))
+    FontId::new(size.max(1.0), FontFamily::Name("tm-mono".into()))
 }
 
 fn windows_font(file: &str) -> Option<Vec<u8>> {
@@ -206,11 +206,11 @@ pub fn install_fonts(ctx: &egui::Context) {
         definitions.font_data.insert(key.to_owned(), Arc::new(FontData::from_owned(bytes)));
         Some(key.to_owned())
     };
-    let regular = load("ui-regular", &["segoeui.ttf"]);
-    let semibold = load("ui-semibold", &["seguisb.ttf"]).or_else(|| regular.clone());
-    let bold = load("ui-bold", &["segoeuib.ttf"]).or_else(|| semibold.clone());
-    let symbol = load("ui-symbol", &["seguisym.ttf"]);
-    let mono = load("ui-mono", &["CascadiaMono.ttf", "consola.ttf"]);
+    let regular = load("tm-ui-regular", &["segoeui.ttf"]);
+    let semibold = load("tm-ui-semibold", &["seguisb.ttf"]).or_else(|| regular.clone());
+    let bold = load("tm-ui-bold", &["segoeuib.ttf"]).or_else(|| semibold.clone());
+    let symbol = load("tm-ui-symbol", &["seguisym.ttf"]);
+    let mono = load("tm-ui-mono", &["CascadiaMono.ttf", "consola.ttf"]);
     let chain = |primary: &Option<String>, rest: &[String]| -> Vec<String> {
         primary
             .iter()
@@ -220,12 +220,12 @@ pub fn install_fonts(ctx: &egui::Context) {
             .collect()
     };
     let families = &mut definitions.families;
-    families.insert(FontFamily::Name("regular".into()), chain(&regular, &fallback));
-    families.insert(FontFamily::Name("semibold".into()), chain(&semibold, &fallback));
-    families.insert(FontFamily::Name("bold".into()), chain(&bold, &fallback));
-    families.insert(FontFamily::Name("mono".into()), chain(&mono, &mono_fallback));
+    families.insert(FontFamily::Name("tm-regular".into()), chain(&regular, &fallback));
+    families.insert(FontFamily::Name("tm-semibold".into()), chain(&semibold, &fallback));
+    families.insert(FontFamily::Name("tm-bold".into()), chain(&bold, &fallback));
+    families.insert(FontFamily::Name("tm-mono".into()), chain(&mono, &mono_fallback));
     families.insert(FontFamily::Proportional, chain(&regular, &fallback));
-    ctx.set_fonts(definitions);
+    bus::fonts::set_part(ctx, "tasks", definitions);
 }
 
 #[cfg(test)]

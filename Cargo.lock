@@ -592,6 +592,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
+name = "bus"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+]
+
+[[package]]
 name = "bytemuck"
 version = "1.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2423,6 +2430,7 @@ name = "latency"
 version = "1.6.0"
 dependencies = [
  "axum",
+ "bus",
  "chrono",
  "eframe",
  "gethostname 0.5.0",
@@ -3933,7 +3941,6 @@ name = "sir-system-suite"
 version = "0.1.0"
 dependencies = [
  "eframe",
- "latency",
  "sysmon",
  "taskmgr",
  "winresource",
@@ -4138,14 +4145,17 @@ dependencies = [
 name = "sysmon"
 version = "2.0.11"
 dependencies = [
+ "bus",
  "discord-rich-presence",
  "eframe",
  "global-hotkey",
+ "latency",
  "rfd",
  "semver",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "taskmgr",
  "thiserror 2.0.21",
  "tiny_http",
  "tray-icon",
@@ -4179,6 +4189,7 @@ name = "taskmgr"
 version = "1.0.4"
 dependencies = [
  "base64 0.22.1",
+ "bus",
  "eframe",
  "image",
  "rfd",

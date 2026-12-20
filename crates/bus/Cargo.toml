@@ -1,0 +1,13 @@
+[package]
+name = "bus"
+version = "0.1.0"
+description = "SiR System Suite: what the suite's parts share (fonts, embedding state, cross-part messages)"
+license = "GPL-3.0-only"
+edition = "2024"
+rust-version = "1.95"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false }
