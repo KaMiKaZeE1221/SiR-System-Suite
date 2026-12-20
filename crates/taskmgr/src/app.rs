@@ -869,7 +869,9 @@ impl PulseApp {
                         self.refresh_process_icons(visible);
                     }
                     if matches!(page, Page::Processes | Page::Performance)
-                        && self.last_gpu_refresh.is_none_or(|time| time.elapsed() >= Duration::from_secs(60))
+                        // Inside the suite the readings come from its running sensor host and are
+                        // cheap, so they refresh like the rest of the page instead of every minute.
+                        && self.last_gpu_refresh.is_none_or(|time| time.elapsed() >= Duration::from_secs(if bus::embedded() { 3 } else { 60 }))
                     {
                         self.refresh_gpu_metrics();
                     }

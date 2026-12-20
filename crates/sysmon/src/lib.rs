@@ -927,6 +927,17 @@ impl NativeMonitorApp {
             if !layout.alerts_disabled {
                 ids.extend(layout.alerts.keys().cloned());
             }
+            // The Task Manager's Performance page shows GPU power and clocks from
+            // these, so keep the GPU read while that page is on screen.
+            if self.part == suite::Part::Tasks && self.tasks.page == taskmgr::Page::Performance {
+                ids.extend(
+                    self.snapshot
+                        .sensors
+                        .iter()
+                        .filter(|sensor| sensor.id.starts_with("builtin_lhm_gpu_"))
+                        .map(|sensor| sensor.id.clone()),
+                );
+            }
             Some(Arc::new(ids.into_iter().collect::<Vec<_>>()))
         };
         if wanted != self.active_sensor_ids {

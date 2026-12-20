@@ -1,0 +1,9 @@
+# Changelog
+
+## 0.1.0 - 2026-12-21
+
+- **First version of SiR System Suite**: SiR System Monitor 2.0.11, SiR Task Manager 1.0.4 and SiR Latency Monitor 1.6.0 in one native Rust app, with one window, one tray icon, one settings area and one installer. Every feature of the three apps is kept.
+- **Monitor:** the sensor dashboard and Summary, Fan Control, the on-screen overlay, sensor alerts, the Web Monitor, profiles and Discord Rich Presence.
+- **System:** Processes, Performance, App history, Users, Details and Services, plus Network Control (per-app bandwidth limits and blocking). The Performance page shows the GPU power and clocks read by the sensor host.
+- **Network:** live latency, targets, logging and alerts. Latency targets also appear as sensors on the dashboard's Ping card.
+- One colour theme for every page. It installs alongside the three separate apps and keeps its own settings. On first launch it copies the settings of any of the three apps it finds.
