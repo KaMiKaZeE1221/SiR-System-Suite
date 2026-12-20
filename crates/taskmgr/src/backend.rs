@@ -1194,7 +1194,9 @@ pub fn set_task_manager_replacement(shared: &Shared, enabled: bool) -> Result<Ta
 
 /// `applyLoginSettings`.
 pub fn apply_login_settings(behavior: &Behavior) {
-    if platform::is_packaged() {
+    // Inside SiR System Suite the suite owns start-up, and the separately installed
+    // Task Manager's own entry must be left alone.
+    if platform::is_packaged() && !bus::embedded() {
         platform::set_login_item(behavior.start_with_windows, behavior.start_minimized);
     }
 }

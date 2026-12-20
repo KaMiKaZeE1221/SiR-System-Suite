@@ -343,7 +343,9 @@ impl App {
             }
         }
         // Launch at login only for the installed build, never for test runs.
-        if !cfg!(debug_assertions) && !crate::core::isolated() && self.applied_login != Some(self.s.launch_at_login) {
+        // Inside SiR System Suite the suite owns start-up (Settings > Monitor), and the
+        // separately installed Latency Monitor's own entry must be left alone.
+        if !cfg!(debug_assertions) && !bus::embedded() && !crate::core::isolated() && self.applied_login != Some(self.s.launch_at_login) {
             self.applied_login = Some(self.s.launch_at_login);
             platform::set_login_item(self.s.launch_at_login);
         }
