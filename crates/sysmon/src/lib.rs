@@ -1101,6 +1101,7 @@ impl NativeMonitorApp {
         }
         if received {
             self.add_app_sensors();
+            suite::publish_gpu_readings(&self.snapshot.sensors.iter().map(|sensor| (sensor.id.as_str(), sensor.name.as_str(), sensor.units.as_str(), sensor.numeric())).collect::<Vec<_>>());
             self.update_active_sensors();
             for sensor in &self.snapshot.sensors {
                 if let Some(number) = sensor.numeric() {

@@ -747,10 +747,29 @@ pub fn gpu_metrics() -> Vec<GpuMetric> {
                     a.contains(&b) || b.contains(&a)
                 })
         });
-    let sensors: Vec<GpuMetric> = if needs_sensors {
-        as_array(ps_json_default(GPU_METRICS_SCRIPT).as_ref()).iter().map(GpuMetric::from_value).collect()
-    } else {
+    let sensors: Vec<GpuMetric> = if !needs_sensors {
         Vec::new()
+    } else if let Some(readings) = bus::gpu::latest() {
+        // Inside SiR System Suite: the suite's own sensor host already reads them.
+        readings
+            .into_iter()
+            .map(|reading| GpuMetric {
+                name: reading.name,
+                total: reading.total,
+                used: reading.used,
+                free: (reading.total - reading.used).max(0.0),
+                utilization: reading.utilization,
+                power: reading.power,
+                core_clock: reading.core_clock,
+                memory_clock: reading.memory_clock,
+                engines: reading.engines.into_iter().map(|(name, value)| crate::model::GpuEngine { name, value }).collect(),
+                has_total: reading.total > 0.0,
+            })
+            .collect()
+    } else if bus::embedded() {
+        Vec::new()
+    } else {
+        as_array(ps_json_default(GPU_METRICS_SCRIPT).as_ref()).iter().map(GpuMetric::from_value).collect()
     };
     crate::gpu::merge(&adapters, &usage, &nvidia, &sensors)
 }

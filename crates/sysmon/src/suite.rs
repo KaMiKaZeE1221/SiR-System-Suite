@@ -525,3 +525,48 @@ impl NativeMonitorApp {
         }
     }
 }
+
+/// Hands the sensor host's GPU readings (`builtin_lhm_gpu_<vendor>_<n>_*`) to the
+/// Task Manager part. `sensors` are `(id, name, units, value)`.
+pub(crate) fn publish_gpu_readings(sensors: &[(&str, &str, &str, Option<f64>)]) {
+    let mut gpus: std::collections::BTreeMap<String, bus::gpu::GpuReading> = std::collections::BTreeMap::new();
+    for &(id, name, units, value) in sensors {
+        let Some(rest) = id.strip_prefix("builtin_lhm_gpu_") else { continue };
+        let mut parts = rest.splitn(3, '_');
+        let (Some(vendor), Some(index), Some(_)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let Some(value) = value else { continue };
+        let gpu = gpus.entry(format!("{vendor}_{index}")).or_default();
+        // Names read "<adapter> GPU Core Clock" or "<adapter> D3D 3D".
+        let split = name.find(" GPU ").or_else(|| name.find(" D3D "));
+        let (adapter, sensor) = match split {
+            Some(at) => (&name[..at], name[at + 1..].trim()),
+            None => ("", name),
+        };
+        if gpu.name.is_empty() && !adapter.is_empty() {
+            gpu.name = adapter.to_owned();
+        }
+        let mb = 1024.0 * 1024.0;
+        match (units, sensor) {
+            ("W", "GPU Package Power" | "GPU Power") => gpu.power = value,
+            ("MHz", "GPU Core" | "GPU Core Clock") => gpu.core_clock = value,
+            ("MHz", "GPU Memory" | "GPU Memory Clock") => gpu.memory_clock = value,
+            ("MB", "GPU Memory Total" | "D3D Dedicated Memory Total") if gpu.total == 0.0 => gpu.total = value * mb,
+            ("MB", "D3D Dedicated Memory Used" | "GPU Memory Used") if gpu.used == 0.0 => gpu.used = value * mb,
+            ("%", _) => {
+                if matches!(sensor, "GPU Core Load" | "GPU Core" | "D3D 3D") {
+                    gpu.utilization = gpu.utilization.max(value);
+                }
+                match gpu.engines.iter_mut().find(|(engine, _)| engine == sensor) {
+                    Some(engine) => engine.1 = engine.1.max(value),
+                    None => gpu.engines.push((sensor.to_owned(), value)),
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut readings: Vec<_> = gpus.into_values().filter(|gpu| !gpu.name.is_empty()).collect();
+    for gpu in &mut readings {
+        gpu.engines.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    bus::gpu::publish(readings);
+}
