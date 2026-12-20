@@ -453,8 +453,14 @@ impl PulseApp {
         let theme = self.theme.clone();
         let width = ui.available_width();
         let painter = ui.painter().clone();
-        let cards = self.settings_cards();
-        let columns = if self.narrow() { 1 } else { 2 };
+        let mut cards = self.settings_cards();
+        let embedded_tab = if bus::embedded() { self.settings_tab.clone() } else { None };
+        if let Some(tab) = &embedded_tab {
+            // The suite's tab bar shows one card at a time.
+            cards.retain(|card| card.title == tab.as_str());
+        }
+        let columns = if self.narrow() || embedded_tab.is_some() { 1 } else { 2 };
+        let width = if embedded_tab.is_some() { width.min(1240.0) } else { width };
         let card_width = if columns == 2 { (width - 13.0) / 2.0 } else { width };
         let heights: Vec<f32> = cards.iter().map(|card| self.card_height(&painter, card, card_width)).collect();
         let mut row_heights = Vec::new();

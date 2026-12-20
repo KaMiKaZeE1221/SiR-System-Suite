@@ -214,7 +214,14 @@ impl Pal {
             let a = &s.appearance;
             let hex = bus::look::Look::hex;
             let (accent, bg, surface, text, muted) = (hex(look.accent), hex(look.bg), hex(look.surface), hex(look.text), hex(look.muted));
-            return Pal::custom(!look.dark, [&accent, &bg, &surface, &text, &muted, &a.good, &a.warn, &a.bad]);
+            let mut pal = Pal::custom(!look.dark, [&accent, &bg, &surface, &text, &muted, &a.good, &a.warn, &a.bad]);
+            // Same card fill and borders as the System Monitor pages: solid, not translucent.
+            pal.panel = C::hex(&hex(look.card));
+            pal.panel_solid = C::hex(&hex(look.card));
+            pal.panel2 = C::hex(&hex(look.raised));
+            pal.bg_soft = C::hex(&hex(look.bg));
+            pal.stroke = C::hex(&hex(look.border));
+            return pal;
         }
         let light = s.theme == "light";
         if crate::palette::custom_active(s) {

@@ -127,6 +127,20 @@ impl Theme {
                 secondary: 12.0,
             }
         };
+        if let Some(look) = look {
+            // Inside SiR System Suite: the same card fill, borders and text colours as
+            // the System Monitor pages.
+            let c = |rgb: [u8; 3]| Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+            theme.surface = c(look.card);
+            theme.surface2 = c(look.raised);
+            theme.surface3 = mix(c(look.raised), c(look.text), 0.06);
+            theme.sidebar = c(look.card);
+            theme.border = c(look.border);
+            theme.border_strong = mix(c(look.border), c(look.text), 0.18);
+            theme.text = c(look.text);
+            theme.muted = c(look.muted);
+            theme.muted2 = mix(c(look.muted), c(look.bg), 0.3);
+        }
         theme.overall = size(&settings.font_size);
         theme.table = size(&settings.table_text_size);
         theme.nav = size(&settings.navigation_text_size);

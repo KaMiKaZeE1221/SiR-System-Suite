@@ -307,17 +307,24 @@ impl PulseApp {
             .map(|corner| corner.distance(center))
             .fold(0.0, f32::max);
         let painter = ui.painter().with_clip_rect(rect);
-        w::radial_glow(&painter, center, farthest * 0.30, theme.accent_a(0.055));
-        let side = if self.narrow() { 24.0 } else { 34.0 };
+        if !bus::embedded() {
+            w::radial_glow(&painter, center, farthest * 0.30, theme.accent_a(0.055));
+        }
+        let side = if self.narrow() && !bus::embedded() { 24.0 } else { 34.0 };
+        // Inside the suite the settings heading and tabs are drawn above this page.
+        let suite_settings = bus::embedded() && self.page == Page::Settings;
+        let top = if suite_settings { 14 } else { 29 };
         egui::ScrollArea::vertical()
             .id_salt(("pulse-content", self.page.key()))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 egui::Frame::new()
-                    .inner_margin(egui::Margin { left: side as i8, right: side as i8, top: 29, bottom: 38 })
+                    .inner_margin(egui::Margin { left: side as i8, right: side as i8, top, bottom: 38 })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        self.page_toolbar(ui);
+                        if !suite_settings {
+                            self.page_toolbar(ui);
+                        }
                         self.alert_bar(ui);
                         match self.page {
                             Page::Processes => self.processes_page(ui),

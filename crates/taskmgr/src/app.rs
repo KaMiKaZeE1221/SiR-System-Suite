@@ -434,6 +434,8 @@ pub struct PulseApp {
     /// Inside SiR System Suite: whether one of this part's pages is on screen.
     pub visible: bool,
     look_revision: u64,
+    /// Inside the suite: the settings card the suite's tab bar chose (by card title).
+    pub settings_tab: Option<String>,
 }
 
 impl PulseApp {
@@ -579,6 +581,7 @@ impl PulseApp {
             _instance: instance,
             visible: true,
             look_revision: 0,
+            settings_tab: None,
             backend,
             settings,
             behavior,

@@ -31,32 +31,10 @@ impl NativeMonitorApp {
     pub(crate) fn header(&mut self, ui: &mut Ui) {
         let theme = self.theme.clone();
         let rect = ui.max_rect();
-        ui.painter().line_segment(
-            [
-                Pos2::new(rect.left(), rect.bottom() - 0.5),
-                Pos2::new(rect.right(), rect.bottom() - 0.5),
-            ],
-            Stroke::new(
-                1.0,
-                if theme.dark {
-                    Color32::from_rgb(0x26, 0x26, 0x26)
-                } else {
-                    theme.outline
-                },
-            ),
-        );
-        let center_y = rect.center().y;
-        let mut x = rect.left() + 20.0;
-        if let Some(logo) = &self.logo {
-            let logo_rect = Rect::from_min_size(Pos2::new(x, center_y - 24.0), Vec2::splat(48.0));
-            ui.painter().image(
-                logo.id(),
-                logo_rect,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
-            );
-            x += 62.0;
-        }
+        // Inside the suite the logo is in the navigation, and the page title starts at
+        // the same left edge as the titles of every other page.
+        let center_y = rect.center().y + 6.0;
+        let x = rect.left() + 34.0;
 
         let summary = self.settings.summary_mode;
         let fan_view = self.view == View::FanControl;
@@ -185,8 +163,15 @@ impl NativeMonitorApp {
         });
         // The title gives way to the buttons (ellipsis) when the settings panel narrows the header.
         let title_width = (buttons.response.rect.left() - 16.0 - x).max(40.0);
+        ui.painter().text(
+            Pos2::new(x, center_y - 26.0),
+            egui::Align2::LEFT_CENTER,
+            if fan_view { "HARDWARE CONTROL" } else { "LIVE SENSORS" },
+            Theme::fixed_bold(10.5),
+            theme.accent_light,
+        );
         let mut job = egui::text::LayoutJob::simple_singleline(
-            "SiR System Suite".to_owned(),
+            if fan_view { "Fan Control" } else { "Dashboard" }.to_owned(),
             Theme::fixed_bold(28.0),
             theme.text,
         );
@@ -198,7 +183,7 @@ impl NativeMonitorApp {
         };
         let title = ui.painter().layout_job(job);
         ui.painter().galley(
-            Pos2::new(x, center_y - title.size().y / 2.0),
+            Pos2::new(x, center_y - title.size().y / 2.0 + 4.0),
             title,
             theme.text,
         );

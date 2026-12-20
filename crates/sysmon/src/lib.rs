@@ -49,6 +49,7 @@ mod motion;
 mod overlay;
 mod ping;
 mod platform;
+mod settings_page;
 mod suite;
 mod theme;
 mod ui_dashboard;
@@ -758,6 +759,7 @@ impl NativeMonitorApp {
         };
         app.apply_appearance(&ctx);
         let page = app.suite_state.page;
+        app.sync_settings_tabs();
         app.open_page(&ctx, page);
         if start_hidden && app._tray.is_none() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
@@ -853,6 +855,9 @@ impl NativeMonitorApp {
                 surface: rgb(self.theme.card),
                 text: rgb(self.theme.text),
                 muted: rgb(self.theme.muted),
+                card: rgb(self.theme.card),
+                border: rgb(self.theme.outline),
+                raised: rgb(self.theme.card.lerp_to_gamma(self.theme.text, 0.06)),
             });
         }
     }
@@ -1819,9 +1824,15 @@ impl eframe::App for NativeMonitorApp {
         match self.part {
             suite::Part::Monitor => self.monitor_ui(ui),
             suite::Part::Tasks => {
+                if self.tasks.page == taskmgr::Page::Settings {
+                    self.settings_heading_panel(ui, suite::SuitePage::SystemSettings);
+                }
                 ui.push_id("suite-tasks", |ui| self.tasks.draw_embedded(ui));
             }
             suite::Part::Latency => {
+                if self.latency.app.view() == latency::View::Settings {
+                    self.settings_heading_panel(ui, suite::SuitePage::NetworkSettings);
+                }
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new())
                     .show(ui, |ui| self.latency.app.draw_embedded(ui));
@@ -1853,32 +1864,23 @@ impl NativeMonitorApp {
     /// The System Monitor part's page: settings panel, header and dashboard or Fan Control.
     fn monitor_ui(&mut self, ui: &mut egui::Ui) {
         if self.settings.settings_open {
-            egui::Panel::left("sir-settings")
-                .exact_size(505.0)
-                .resizable(false)
-                .frame(
-                    egui::Frame::new()
-                        .fill(self.theme.panel)
-                        .inner_margin(egui::Margin {
-                            left: 12,
-                            right: 4,
-                            top: 10,
-                            bottom: 10,
-                        }),
-                )
-                .show(ui, |ui| self.settings_panel(ui));
+            // Inside the suite, Monitor settings is a page of its own like System and
+            // Network settings, not a panel beside the dashboard.
+            self.monitor_settings_page(ui);
+            return;
         }
         egui::Panel::top("sir-header")
             .exact_size(78.0)
-            .frame(egui::Frame::new().fill(self.theme.header_bg))
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(self.theme.bg))
             .show(ui, |ui| self.header(ui));
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(self.theme.bg)
                     .inner_margin(egui::Margin {
-                        left: 14,
-                        right: 6,
+                        left: 34,
+                        right: 20,
                         top: 0,
                         bottom: 0,
                     }),

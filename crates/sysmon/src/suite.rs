@@ -132,11 +132,15 @@ const GROUPS: [(&str, &[SuitePage]); 4] = [
 pub(crate) struct SuiteState {
     pub page: SuitePage,
     pub nav_collapsed: bool,
+    /// The tab last open on each settings page.
+    pub monitor_tab: String,
+    pub system_tab: String,
+    pub network_tab: String,
 }
 
 impl Default for SuiteState {
     fn default() -> Self {
-        Self { page: SuitePage::Dashboard, nav_collapsed: false }
+        Self { page: SuitePage::Dashboard, nav_collapsed: false, monitor_tab: String::new(), system_tab: String::new(), network_tab: String::new() }
     }
 }
 

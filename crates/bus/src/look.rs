@@ -13,6 +13,11 @@ pub struct Look {
     pub surface: [u8; 3],
     pub text: [u8; 3],
     pub muted: [u8; 3],
+    /// Card fill and card border, shared by every page so cards look the same everywhere.
+    pub card: [u8; 3],
+    pub border: [u8; 3],
+    /// Raised fill inside cards (inputs, segmented controls, hovered rows).
+    pub raised: [u8; 3],
 }
 
 impl Look {

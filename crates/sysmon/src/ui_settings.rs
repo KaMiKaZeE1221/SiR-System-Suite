@@ -193,6 +193,22 @@ const SECTIONS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
+/// `(title, icon)` of the sections in one settings category, or of every section
+/// matching `query` (lower case) when a category is not given.
+pub(crate) fn sections_for(group: Option<&str>, query: &str) -> Vec<(&'static str, &'static str)> {
+    SECTIONS
+        .iter()
+        .filter(|(section_group, ..)| group.is_none_or(|group| *section_group == group))
+        .filter(|(section_group, title, _, keywords)| {
+            query.is_empty()
+                || title.to_lowercase().contains(query)
+                || keywords.contains(query)
+                || section_group.to_lowercase().contains(query)
+        })
+        .map(|(_, title, glyph, _)| (*title, *glyph))
+        .collect()
+}
+
 /// Visible Sensors switches, in the Electron order.
 const VISIBLE_GROUPS: &[(&str, &str)] = &[
     ("fps", "FPS"),
@@ -702,7 +718,7 @@ impl NativeMonitorApp {
         }
     }
 
-    fn section_content(&mut self, ui: &mut Ui, theme: &Theme, title: &str) {
+    pub(crate) fn section_content(&mut self, ui: &mut Ui, theme: &Theme, title: &str) {
         match title {
             "Color Theme" => self.section_color_theme(ui, theme),
             "Layout" => self.section_layout(ui, theme),

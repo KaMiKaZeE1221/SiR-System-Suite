@@ -105,8 +105,9 @@ impl App {
         if bus::embedded() && matches!(self.pane, Pane::Window | Pane::About) {
             self.pane = Pane::Monitoring;
         }
+        let embedded = bus::embedded();
         let mut y = c.top()
-            + self.view_head(
+            + if embedded { 0.0 } else { self.view_head(
                 ui,
                 c,
                 "Settings",
@@ -117,10 +118,13 @@ impl App {
                 },
                 0.0,
                 760.0,
-            );
+            ) };
         let tabs_top = y;
         let tabs_h = 1.0 + 5.0 + 8.0 + lh(12.0) + 8.0 + 5.0 + 1.0;
-        y += tabs_h + 14.0;
+        if !embedded {
+            // Inside the suite the heading and tabs are the suite's, above this page.
+            y += tabs_h + 14.0;
+        }
 
         // Pane, with its `paneIn` animation.
         let now = ctx.input(|i| i.time);
@@ -142,6 +146,9 @@ impl App {
         };
         y += h;
 
+        if embedded {
+            return y - c.top();
+        }
         // Sticky tab bar, drawn last so it stays on top.
         let sticky_top = tabs_top.max(ui.clip_rect().top());
         self.settings_tabs(ui, Rect::from_min_size(Pos2::new(c.left(), sticky_top), Vec2::new(c.width(), tabs_h)));

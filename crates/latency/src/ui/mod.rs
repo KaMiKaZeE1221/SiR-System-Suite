@@ -767,6 +767,10 @@ impl App {
     fn paint_background(&mut self, ui: &Ui, rect: Rect) {
         let p = self.kit.pal.clone();
         ui.painter().rect_filled(rect, 0.0, p.bg.c32());
+        if bus::embedded() {
+            // Inside the suite every page has the same flat background.
+            return;
+        }
         let (a, b, c, s1, s2, s3) = if p.light { (0.12, 0.06, 0.06, 0.62, 0.58, 0.62) } else { (0.11, 0.07, 0.05, 0.60, 0.56, 0.60) };
         let layers = [
             Layer::Radial { rx: 1100.0, ry: 640.0, x: 8.0, y: -12.0, color: p.accent.fade(a), stop: s1 },
@@ -1368,8 +1372,13 @@ impl App {
         self.paint_background(ui, full);
         let top = Rect::from_min_max(full.min, Pos2::new(full.right(), full.top() + 50.0));
         let main = Rect::from_min_max(Pos2::new(full.left(), top.bottom()), full.max);
-        self.main_area(ui, main);
-        self.topbar(ui, top, true);
+        if self.view == View::Settings {
+            // The suite draws the settings heading and tabs above this page.
+            self.main_area(ui, full);
+        } else {
+            self.main_area(ui, main);
+            self.topbar(ui, top, true);
+        }
         self.overlays(ui, ctx.content_rect());
         self.shortcuts(&ctx);
         self.schedule_repaint(&ctx);
@@ -1377,6 +1386,20 @@ impl App {
 
     pub fn view(&self) -> View {
         self.view
+    }
+
+    /// Inside the suite: the settings pane the suite's tab bar chose.
+    pub fn set_settings_pane(&mut self, key: &str) {
+        let pane = match key {
+            "alerts" => Pane::Alerts,
+            "appearance" => Pane::Appearance,
+            "web" => Pane::Web,
+            _ => Pane::Monitoring,
+        };
+        if self.pane != pane {
+            self.pane = pane;
+            self.kit.open_select = None;
+        }
     }
 
     pub fn core(&self) -> &Shared {
@@ -1456,8 +1479,15 @@ impl App {
             let origin = ui.max_rect().min;
             let width = ui.available_width();
             let narrow = ctx.content_rect().width() <= 1240.0;
-            let (pad_x, pad_top, pad_bottom) = if narrow { (22.0, 22.0, 36.0) } else { (30.0, 26.0, 44.0) };
-            let content = Rect::from_min_size(Pos2::new(origin.x + pad_x, origin.y + pad_top + 7.0 * (1.0 - e)), Vec2::new((width - pad_x * 2.0).max(200.0), 0.0));
+            let (pad_x, pad_top, pad_bottom) = if bus::embedded() {
+                // The same margins as every other page of the suite.
+                (34.0, if self.view == View::Settings { 14.0 } else { 26.0 }, 44.0)
+            } else if narrow {
+                (22.0, 22.0, 36.0)
+            } else {
+                (30.0, 26.0, 44.0)
+            };
+            let content = Rect::from_min_size(Pos2::new(origin.x + pad_x, origin.y + pad_top + 7.0 * (1.0 - e)), Vec2::new(if bus::embedded() && self.view == View::Settings { (width - pad_x * 2.0).clamp(200.0, 1240.0) } else { (width - pad_x * 2.0).max(200.0) }, 0.0));
             let mut view_ui = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(origin, Vec2::new(width, 100000.0))));
             if e < 1.0 {
                 view_ui.multiply_opacity(e);

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 - 2026-12-21
+
+- **Settings pages with header tabs.** Monitor, System and Network settings each have one heading and a row of tabs, one per category, and the suite remembers the tab you were on. Monitor settings no longer show the sensor cards.
+- **One look across every page.** All pages share the same background, card fill, borders and header layout. The Network pages are no longer darker than the rest, and the Dashboard and Fan Control headers match the other pages.
+
 ## 0.1.0 - 2026-12-21
 
 - **First version of SiR System Suite**: SiR System Monitor 2.0.11, SiR Task Manager 1.0.4 and SiR Latency Monitor 1.6.0 in one native Rust app, with one window, one tray icon, one settings area and one installer. Every feature of the three apps is kept.
