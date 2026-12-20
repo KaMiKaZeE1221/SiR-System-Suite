@@ -1,0 +1,8 @@
+version: 1.0.0
+files:
+  - url: SiR-Task-Manager-Setup-1.0.0.exe
+    sha512: xIEK/rK957Yh+Oe3uHeM/xtNXPxEcweudDq6PoQbzK187wy1Cop/0LGNZICNRZp0s+qOuQpjoeu5fqz+LWczSw==
+    size: 4098635
+path: SiR-Task-Manager-Setup-1.0.0.exe
+sha512: xIEK/rK957Yh+Oe3uHeM/xtNXPxEcweudDq6PoQbzK187wy1Cop/0LGNZICNRZp0s+qOuQpjoeu5fqz+LWczSw==
+releaseDate: '2026-12-17T13:56:21.000Z'

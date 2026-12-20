@@ -1,0 +1,21 @@
+[package]
+name = "sir-system-suite"
+version = "0.1.0"
+description = "SiR System Suite: system monitor, task manager and latency monitor in one app"
+authors = ["SiR_KaMiKaZeE"]
+license = "GPL-3.0-only"
+edition = "2024"
+rust-version = "1.95"
+
+[[bin]]
+name = "sir-system-suite"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "d3d11", "persistence", "wgpu_no_default_features"] }
+sysmon = { path = "../sysmon" }
+taskmgr = { path = "../taskmgr" }
+latency = { path = "../latency" }
+
+[build-dependencies]
+winresource = "0.1"
