@@ -31,6 +31,8 @@ pub(crate) enum SuitePage {
     MonitorSettings,
     SystemSettings,
     NetworkSettings,
+    /// Settings that apply to the whole suite: theme, start-up, tray, updates, backup.
+    GeneralSettings,
 }
 
 /// Which part draws the content area.
@@ -44,7 +46,7 @@ pub(crate) enum Part {
 impl SuitePage {
     pub fn part(self) -> Part {
         match self {
-            Self::Dashboard | Self::FanControl | Self::MonitorSettings => Part::Monitor,
+            Self::Dashboard | Self::FanControl | Self::MonitorSettings | Self::GeneralSettings => Part::Monitor,
             Self::Processes
             | Self::Performance
             | Self::AppHistory
@@ -99,6 +101,7 @@ impl SuitePage {
             Self::MonitorSettings => ("\u{F56B}", "Monitor"),
             Self::SystemSettings => ("\u{F6A6}", "System"),
             Self::NetworkSettings => ("\u{F3EF}", "Network"),
+            Self::GeneralSettings => ("\u{F3E5}", "General"),
         }
     }
 }
@@ -122,7 +125,7 @@ const GROUPS: [(&str, &[SuitePage]); 4] = [
     ),
     (
         "SETTINGS",
-        &[SuitePage::MonitorSettings, SuitePage::SystemSettings, SuitePage::NetworkSettings],
+        &[SuitePage::GeneralSettings, SuitePage::MonitorSettings, SuitePage::SystemSettings, SuitePage::NetworkSettings],
     ),
 ];
 
@@ -136,11 +139,16 @@ pub(crate) struct SuiteState {
     pub monitor_tab: String,
     pub system_tab: String,
     pub network_tab: String,
+    pub general_tab: String,
+    /// True while the Monitor part shows the General settings page, not Monitor settings.
+    pub general_open: bool,
+    /// Navigation groups the user folded away, by caption.
+    pub closed_groups: Vec<String>,
 }
 
 impl Default for SuiteState {
     fn default() -> Self {
-        Self { page: SuitePage::Dashboard, nav_collapsed: false, monitor_tab: String::new(), system_tab: String::new(), network_tab: String::new() }
+        Self { page: SuitePage::Dashboard, nav_collapsed: false, monitor_tab: String::new(), system_tab: String::new(), network_tab: String::new(), general_tab: String::new(), general_open: false, closed_groups: Vec::new() }
     }
 }
 
@@ -192,6 +200,70 @@ pub(crate) fn latency_dir() -> PathBuf {
     crate::platform::suite_dir().join("latency")
 }
 
+fn read_json(path: &Path) -> serde_json::Value {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(text.trim_start_matches('\u{feff}')).ok())
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// The part files a suite backup carries: (key in the backup, file).
+fn part_files() -> [(&'static str, PathBuf); 3] {
+    [
+        ("system", tasks_dir().join("ui-settings.json")),
+        ("systemBehavior", tasks_dir().join("behavior.json")),
+        ("network", latency_dir().join("settings.json")),
+    ]
+}
+
+/// Adds the System and Network settings to an exported Monitor settings file, so
+/// one file backs up the whole suite.
+pub(crate) fn add_parts_to_export(path: &Path) -> std::io::Result<()> {
+    let mut document = read_json(path);
+    let Some(object) = document.as_object_mut() else {
+        return Ok(());
+    };
+    let mut parts = serde_json::Map::new();
+    for (key, file) in part_files() {
+        parts.insert(key.to_owned(), read_json(&file));
+    }
+    parts.insert("suiteVersion".to_owned(), env!("CARGO_PKG_VERSION").into());
+    object.insert("suite".to_owned(), serde_json::Value::Object(parts));
+    let text = serde_json::to_vec_pretty(&document).map_err(std::io::Error::other)?;
+    std::fs::write(path, text)
+}
+
+fn staged_import() -> PathBuf {
+    crate::platform::suite_dir().join("pending-import.json")
+}
+
+/// Keeps the System and Network settings of an imported backup until the next
+/// start, when they are written before those parts load (so nothing running can
+/// write over them). Returns false when the backup holds none.
+pub(crate) fn stage_parts_import(parts: &serde_json::Value) -> bool {
+    let has_any = part_files().iter().any(|(key, _)| parts.get(*key).is_some_and(|value| value.is_object()));
+    has_any
+        && serde_json::to_vec_pretty(parts)
+            .ok()
+            .is_some_and(|text| std::fs::write(staged_import(), text).is_ok())
+}
+
+fn apply_staged_import() {
+    let path = staged_import();
+    let parts = read_json(&path);
+    let _ = std::fs::remove_file(&path);
+    for (key, file) in part_files() {
+        if let Some(value) = parts.get(key).filter(|value| value.is_object()) {
+            if let Some(parent) = file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Ok(text) = serde_json::to_vec_pretty(value) {
+                let _ = std::fs::write(&file, text);
+            }
+        }
+    }
+}
+
 /// Called once at start-up, before any part reads its settings: the parts run
 /// embedded, each with its own folder inside the suite folder, and on the first
 /// launch those folders are filled from the separately installed apps.
@@ -199,6 +271,7 @@ pub(crate) fn prepare() {
     bus::set_embedded(true);
     taskmgr::set_config_dir(tasks_dir());
     migrate_first_launch();
+    apply_staged_import();
 }
 
 /// Copies settings from the three separate apps the first time each part starts.
@@ -269,7 +342,9 @@ impl NativeMonitorApp {
     pub(crate) fn current_page(&self) -> SuitePage {
         match self.part {
             Part::Monitor => {
-                if self.settings.settings_open {
+                if self.settings.settings_open && self.suite_state.general_open {
+                    SuitePage::GeneralSettings
+                } else if self.settings.settings_open {
                     SuitePage::MonitorSettings
                 } else if self.view == View::FanControl {
                     SuitePage::FanControl
@@ -318,7 +393,8 @@ impl NativeMonitorApp {
                     self.mark_dirty();
                 }
             }
-            SuitePage::MonitorSettings => {
+            SuitePage::MonitorSettings | SuitePage::GeneralSettings => {
+                self.suite_state.general_open = page == SuitePage::GeneralSettings;
                 if !self.settings.settings_open {
                     self.settings.settings_open = true;
                     self.mark_dirty();
@@ -396,21 +472,43 @@ impl NativeMonitorApp {
         let items_bottom = rect.bottom() - footer_h;
         let mut clicked = None;
         let item_h = 34.0;
+        let mut toggle_group = None;
         for (caption, pages) in GROUPS {
+            let folded = !collapsed && self.suite_state.closed_groups.iter().any(|closed| closed == caption);
             if collapsed {
                 painter.hline(x0 + 6.0..=x1 - 6.0, y + 6.0, Stroke::new(1.0, theme.row_sep));
                 y += 12.0;
             } else {
+                // The caption folds its group away; a folded group still shows the
+                // page that is open, so you never lose your place.
+                let head = Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x1, y + 22.0));
+                let response = ui.interact(head, Id::new(("suite-nav-group", caption)), Sense::click());
+                let hover = response.hovered();
+                if hover {
+                    painter.rect_filled(head, CornerRadius::same(6), theme.muted.gamma_multiply(0.10));
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let color = if hover { theme.text } else { theme.muted };
                 painter.text(
-                    Pos2::new(x0 + 8.0, y + 10.0),
+                    Pos2::new(x0 + 8.0, head.center().y),
                     Align2::LEFT_CENTER,
                     caption,
                     crate::theme::Theme::fixed_bold(10.0),
-                    theme.muted,
+                    color,
                 );
-                y += 24.0;
+                painter.text(
+                    Pos2::new(x1 - 10.0, head.center().y),
+                    Align2::CENTER_CENTER,
+                    if folded { "\u{F282}" } else { "\u{F286}" },
+                    crate::theme::Theme::fixed_icon(10.0),
+                    color,
+                );
+                if response.on_hover_text(if folded { "Show this group" } else { "Fold this group" }).clicked() {
+                    toggle_group = Some(caption);
+                }
+                y += 26.0;
             }
-            for &page in pages {
+            for &page in pages.iter().filter(|page| !folded || **page == current) {
                 if y + item_h > items_bottom {
                     break;
                 }
@@ -466,6 +564,16 @@ impl NativeMonitorApp {
                 y += item_h + 2.0;
             }
             y += 4.0;
+        }
+
+        if let Some(caption) = toggle_group {
+            let closed = &mut self.suite_state.closed_groups;
+            if let Some(index) = closed.iter().position(|name| name == caption) {
+                closed.remove(index);
+            } else {
+                closed.push(caption.to_owned());
+            }
+            self.suite_state.save();
         }
 
         // Footer: collapse / expand.

@@ -286,7 +286,7 @@ impl NativeMonitorApp {
                 } else if self.snapshot.sensors.is_empty() {
                     "Detecting sensors…".to_owned()
                 } else {
-                    "No sensor groups are visible. Enable them in Settings → Monitoring → Visible Sensors.".to_owned()
+                    "No sensor groups are visible. Enable them in Settings → Monitor → Sensors → Visible Sensors.".to_owned()
                 };
                 ui.label(RichText::new(text).font(theme.label_font(16.0)).color(theme.muted));
                 return;

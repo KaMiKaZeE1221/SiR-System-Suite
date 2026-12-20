@@ -245,7 +245,7 @@ impl NativeMonitorApp {
                     ui,
                     theme,
                     if self.settings.enhanced_sensors {
-                        "No fan controls were reported yet. Run SiR as administrator and make sure the PawnIO hardware access driver is installed (Settings → Monitoring → Sensor Sources)."
+                        "No fan controls were reported yet. Run SiR as administrator and make sure the PawnIO hardware access driver is installed (Settings → Monitor → Sensors → Sensor Sources)."
                     } else {
                         "Enable Enhanced Hardware Sensors to detect motherboard and GPU fan controls."
                     },

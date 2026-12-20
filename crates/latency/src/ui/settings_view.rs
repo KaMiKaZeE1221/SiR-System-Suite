@@ -220,6 +220,9 @@ impl App {
         a: impl FnOnce(&mut App, &mut Ui, Rect) -> f32,
         b: impl FnOnce(&mut App, &mut Ui, Rect) -> f32,
     ) -> f32 {
+        if std::mem::take(&mut self.skip_first_panel) {
+            return b(self, ui, Rect::from_min_size(c.min, Vec2::new(c.width(), 0.0)));
+        }
         let (cols, w) = self.columns(ui, c, min);
         let ra = Rect::from_min_size(c.min, Vec2::new(w, 0.0));
         let ha = a(self, ui, ra);
@@ -414,6 +417,8 @@ impl App {
     }
 
     fn pane_appearance(&mut self, ui: &mut Ui, c: Rect) -> f32 {
+        // Inside the suite the theme is set once for every page, in Settings > General.
+        self.skip_first_panel = bus::embedded();
         self.two_panels(
             ui,
             c,

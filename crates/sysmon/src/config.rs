@@ -818,6 +818,9 @@ pub struct Settings {
     /// App-behaviour settings carried by an imported Electron backup; applied on import, never saved here.
     #[serde(skip)]
     pub imported_behavior: Option<Value>,
+    /// The System and Network settings carried by a suite backup; applied on import.
+    #[serde(skip)]
+    pub imported_suite: Option<Value>,
 }
 
 impl Default for Settings {
@@ -840,6 +843,7 @@ impl Default for Settings {
             active_profile: String::new(),
             profiles: BTreeMap::new(),
             imported_behavior: None,
+            imported_suite: None,
         }
     }
 }
@@ -914,11 +918,13 @@ impl Settings {
             imported.imported_behavior = behavior;
             return Ok(imported);
         }
+        let suite = document.get("suite").cloned();
         let value = document.get("settings").cloned().unwrap_or(document);
         let mut imported: Settings = serde_json::from_value(value)
             .map_err(|error| format!("Not a SiR settings file: {error}"))?;
         imported.format_version = 2;
         imported.normalize();
+        imported.imported_suite = suite;
         Ok(imported)
     }
 

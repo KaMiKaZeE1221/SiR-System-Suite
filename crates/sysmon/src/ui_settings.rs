@@ -193,20 +193,14 @@ const SECTIONS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// `(title, icon)` of the sections in one settings category, or of every section
-/// matching `query` (lower case) when a category is not given.
-pub(crate) fn sections_for(group: Option<&str>, query: &str) -> Vec<(&'static str, &'static str)> {
-    SECTIONS
-        .iter()
-        .filter(|(section_group, ..)| group.is_none_or(|group| *section_group == group))
-        .filter(|(section_group, title, _, keywords)| {
-            query.is_empty()
-                || title.to_lowercase().contains(query)
-                || keywords.contains(query)
-                || section_group.to_lowercase().contains(query)
-        })
-        .map(|(_, title, glyph, _)| (*title, *glyph))
-        .collect()
+/// Whether a section matches a search (lower case); an empty search matches all.
+pub(crate) fn section_matches(title: &str, query: &str) -> bool {
+    query.is_empty()
+        || title.to_lowercase().contains(query)
+        || SECTIONS
+            .iter()
+            .find(|(_, section, ..)| *section == title)
+            .is_some_and(|(group, _, _, keywords)| keywords.contains(query) || group.to_lowercase().contains(query))
 }
 
 /// Visible Sensors switches, in the Electron order.
@@ -2830,7 +2824,7 @@ impl NativeMonitorApp {
         let picked = rfd::FileDialog::new()
             .set_title("Export Settings")
             .set_directory(platform::user_folder("Downloads"))
-            .set_file_name(format!("SiR_Settings_{stamp}.json"))
+            .set_file_name(format!("SiR_System_Suite_Settings_{stamp}.json"))
             .add_filter("JSON", &["json"])
             .save_file();
         let Some(path) = picked else { return };
@@ -2839,7 +2833,9 @@ impl NativeMonitorApp {
         } else {
             path
         };
-        match self.settings.export_all(&path) {
+        // One file for the whole suite: the Monitor settings plus the System and
+        // Network settings next to them.
+        match self.settings.export_all(&path).and_then(|()| crate::suite::add_parts_to_export(&path)) {
             Ok(()) => self.notify(format!("Settings exported to {}", path.display())),
             Err(error) => self.notify_error(format!("Failed to export settings: {error}")),
         }
@@ -3310,11 +3306,26 @@ impl NativeMonitorApp {
             _ => "Not installed".to_owned(),
         };
         let bundled = self.hardware_access["bundledVersion"].as_str().unwrap_or("").to_owned();
-        let rows: [(&str, String, String); 4] = [
+        let rows: [(&str, String, String); 7] = [
             (
                 "SiR System Suite",
                 env!("CARGO_PKG_VERSION").to_owned(),
                 "This app".to_owned(),
+            ),
+            (
+                "Monitor pages",
+                "2.0.11".to_owned(),
+                "Dashboard, sensors and fan control, from SiR System Monitor".to_owned(),
+            ),
+            (
+                "System pages",
+                taskmgr::PART_VERSION.to_owned(),
+                "Processes, performance, services and Network Control, from SiR Task Manager".to_owned(),
+            ),
+            (
+                "Network pages",
+                latency::PART_VERSION.to_owned(),
+                "Latency, targets and logging, from SiR Latency Monitor".to_owned(),
             ),
             (
                 "LibreHardwareMonitor",

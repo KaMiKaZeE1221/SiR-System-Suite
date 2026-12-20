@@ -176,6 +176,8 @@ pub struct App {
     scroll_reset: bool,
     pane: Pane,
     pane_born: f64,
+    /// Set by a pane whose first panel the suite does not show (its theme panel).
+    skip_first_panel: bool,
     /// Time the graphs are drawn up to when smooth graphs are off: like the
     /// original, they only move when new probe results arrive.
     graph_now: i64,
@@ -254,6 +256,7 @@ impl App {
             scroll_reset: false,
             pane: Pane::Monitoring,
             pane_born: 0.0,
+            skip_first_panel: false,
             graph_now: 0,
             graph_rev: u64::MAX,
             chart_visible: HashSet::new(),

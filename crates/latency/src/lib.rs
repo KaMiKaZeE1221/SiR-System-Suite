@@ -1,5 +1,7 @@
 //! SiR System Suite (formerly NetPulse): a native (egui) port of the Electron latency monitor.
 
+/// Version of this part, shown in the suite's About section.
+pub const PART_VERSION: &str = env!("CARGO_PKG_VERSION");
 mod core;
 mod logger;
 mod model;

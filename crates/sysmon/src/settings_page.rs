@@ -22,35 +22,49 @@ pub(crate) struct Tab {
     pub key: &'static str,
     pub label: &'static str,
     pub glyph: &'static str,
+    /// The System Monitor sections a General or Monitor tab shows, in order.
+    pub sections: &'static [&'static str],
 }
 
+/// Settings for the whole suite. These used to live in the System Monitor's
+/// settings, but they change every page (theme, units, motion) or the suite's
+/// window and process (start-up, tray, logging, updates, backups).
+const GENERAL_TABS: &[Tab] = &[
+    Tab { key: "appearance", label: "Appearance", glyph: icon::PALETTE2, sections: &["Color Theme", "Temperature Unit", "Animations"] },
+    Tab { key: "startup", label: "Start-up & tray", glyph: icon::WINDOW_STACK, sections: &["Startup & Tray", "Discord Rich Presence"] },
+    Tab { key: "performance", label: "Performance & logs", glyph: icon::SPEEDOMETER2, sections: &["Performance", "Recovery & Logging"] },
+    Tab { key: "backup", label: "Backup", glyph: icon::SHIELD_CHECK, sections: &["Backup / Restore"] },
+    Tab { key: "about", label: "Updates & about", glyph: icon::INFO_CIRCLE, sections: &["App Updates", "Versions"] },
+];
+
+/// Settings of the Monitor pages only: the dashboard, overlay, sensors and sharing.
 const MONITOR_TABS: &[Tab] = &[
-    Tab { key: "Appearance", label: "Appearance", glyph: icon::PALETTE2 },
-    Tab { key: "Monitoring", label: "Monitoring", glyph: icon::ACTIVITY },
-    Tab { key: "Backup / Restore", label: "Backup & profiles", glyph: icon::SHIELD_CHECK },
-    Tab { key: "Connectivity", label: "Connectivity", glyph: icon::BROADCAST },
-    Tab { key: "App Behavior", label: "App behaviour", glyph: icon::WINDOW_STACK },
-    Tab { key: "About", label: "About", glyph: icon::INFO_CIRCLE },
+    Tab { key: "dashboard", label: "Dashboard", glyph: icon::SPEEDOMETER2, sections: &["Layout", "Font Settings", "Style", "Custom Colors"] },
+    Tab { key: "sensors", label: "Sensors", glyph: icon::ACTIVITY, sections: &["Refresh Rate", "Sensor Sources", "Ping Host", "Visible Sensors", "Sensor Selection"] },
+    Tab { key: "alerts", label: "Alerts", glyph: icon::BELL_FILL, sections: &["Sensor Alerts"] },
+    Tab { key: "overlay", label: "Overlay", glyph: icon::DISPLAY, sections: &["On-Screen Overlay"] },
+    Tab { key: "sharing", label: "Web & profiles", glyph: icon::GLOBE, sections: &["Web Monitor", "Profiles"] },
 ];
 
 const SYSTEM_TABS: &[Tab] = &[
-    Tab { key: "Appearance", label: "Appearance", glyph: icon::SLIDERS },
-    Tab { key: "Behaviour", label: "Behaviour", glyph: icon::SPEEDOMETER2 },
-    Tab { key: "Windows Task Manager", label: "Windows Task Manager", glyph: icon::WINDOW_STACK },
-    Tab { key: "Network Control", label: "Network Control", glyph: icon::SHIELD_CHECK },
+    Tab { key: "Appearance", label: "Appearance", glyph: icon::SLIDERS, sections: &[] },
+    Tab { key: "Behaviour", label: "Behaviour", glyph: icon::SPEEDOMETER2, sections: &[] },
+    Tab { key: "Windows Task Manager", label: "Windows Task Manager", glyph: icon::WINDOW_STACK, sections: &[] },
+    Tab { key: "Network Control", label: "Network Control", glyph: icon::SHIELD_CHECK, sections: &[] },
 ];
 
 const NETWORK_TABS: &[Tab] = &[
-    Tab { key: "monitoring", label: "Probing", glyph: icon::ACTIVITY },
-    Tab { key: "alerts", label: "Alerts", glyph: icon::BELL_FILL },
-    Tab { key: "appearance", label: "Latency display", glyph: icon::PALETTE2 },
-    Tab { key: "web", label: "Web access", glyph: icon::GLOBE },
+    Tab { key: "monitoring", label: "Probing", glyph: icon::ACTIVITY, sections: &[] },
+    Tab { key: "alerts", label: "Alerts", glyph: icon::BELL_FILL, sections: &[] },
+    Tab { key: "appearance", label: "Latency display", glyph: icon::PALETTE2, sections: &[] },
+    Tab { key: "web", label: "Web access", glyph: icon::GLOBE, sections: &[] },
 ];
 
 pub(crate) fn tabs(page: SuitePage) -> &'static [Tab] {
     match page {
         SuitePage::SystemSettings => SYSTEM_TABS,
         SuitePage::NetworkSettings => NETWORK_TABS,
+        SuitePage::GeneralSettings => GENERAL_TABS,
         _ => MONITOR_TABS,
     }
 }
@@ -65,9 +79,13 @@ fn heading(page: SuitePage) -> (&'static str, &'static str) {
             "Network",
             "How latency targets are probed, when alerts fire, and remote access to the latency pages.",
         ),
+        SuitePage::GeneralSettings => (
+            "General",
+            "Settings for the whole suite: theme and units, start-up and tray, logging, backups and updates.",
+        ),
         _ => (
             "Monitor",
-            "Theme, dashboard and overlay, sensors and alerts, sharing, start-up and the whole suite's behaviour.",
+            "The dashboard, sensors and their alerts, the on-screen overlay, and sharing the dashboard.",
         ),
     }
 }
@@ -127,6 +145,7 @@ fn page_heading(ui: &mut Ui, theme: &Theme, page: SuitePage) {
 impl NativeMonitorApp {
     fn saved_tab(&self, page: SuitePage) -> &str {
         match page {
+            SuitePage::GeneralSettings => &self.suite_state.general_tab,
             SuitePage::SystemSettings => &self.suite_state.system_tab,
             SuitePage::NetworkSettings => &self.suite_state.network_tab,
             _ => &self.suite_state.monitor_tab,
@@ -135,6 +154,7 @@ impl NativeMonitorApp {
 
     fn set_saved_tab(&mut self, page: SuitePage, key: &str) {
         let slot = match page {
+            SuitePage::GeneralSettings => &mut self.suite_state.general_tab,
             SuitePage::SystemSettings => &mut self.suite_state.system_tab,
             SuitePage::NetworkSettings => &mut self.suite_state.network_tab,
             _ => &mut self.suite_state.monitor_tab,
@@ -180,11 +200,11 @@ impl NativeMonitorApp {
         }
     }
 
-    /// The whole Monitor settings page: heading, search, tabs and the chosen
-    /// category's sections as cards in two columns.
+    /// The whole General or Monitor settings page: heading, search, tabs and the
+    /// chosen tab's sections as cards in two columns.
     pub(crate) fn monitor_settings_page(&mut self, ui: &mut Ui) {
         let theme = self.theme.clone();
-        let page = SuitePage::MonitorSettings;
+        let page = if self.suite_state.general_open { SuitePage::GeneralSettings } else { SuitePage::MonitorSettings };
         let current = current_tab(self.saved_tab(page), page);
         let query = self.settings_search.trim().to_lowercase();
         let mut chosen = None;
@@ -192,7 +212,7 @@ impl NativeMonitorApp {
             .frame(egui::Frame::new().fill(theme.bg))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
-                    .id_salt("suite-monitor-settings")
+                    .id_salt(("suite-settings-page", page as u8))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         egui::Frame::new()
@@ -214,7 +234,13 @@ impl NativeMonitorApp {
                                     ui.label(RichText::new(format!("Settings matching \u{201c}{}\u{201d}", self.settings_search.trim())).font(Theme::fixed_semibold(13.0)).color(theme.muted));
                                     ui.add_space(12.0);
                                 }
-                                let sections = crate::ui_settings::sections_for(if query.is_empty() { Some(current) } else { None }, &query);
+                                let sections: Vec<(&'static str, &'static str)> = tabs(page)
+                                    .iter()
+                                    .filter(|tab| !query.is_empty() || tab.key == current)
+                                    .flat_map(|tab| tab.sections.iter())
+                                    .filter(|title| crate::ui_settings::section_matches(title, &query))
+                                    .map(|title| (*title, ""))
+                                    .collect();
                                 if sections.is_empty() {
                                     ui.label(RichText::new("No settings match your search.").font(Theme::fixed_semibold(13.0)).color(theme.muted));
                                     return;
@@ -308,7 +334,7 @@ fn section_description(title: &str) -> &'static str {
         "Visible Sensors" => "Which sensor groups appear as dashboard cards",
         "Sensor Selection" => "Show, hide, rename and reorder single sensors",
         "Sensor Alerts" => "Notify when a reading crosses a limit",
-        "Backup / Restore" => "Export or import all Monitor settings as a file",
+        "Backup / Restore" => "Save every suite setting to one file, or bring them back from one",
         "Profiles" => "Saved sets of settings you can switch between",
         "Web Monitor" => "View the dashboard from a phone or another PC on your network",
         "Discord Rich Presence" => "Show what your PC is doing on your Discord profile",

@@ -1,6 +1,8 @@
 
 //! Pulse — native Rust (eframe/egui) port of the Electron task manager.
 
+/// Version of this part, shown in the suite's About section.
+pub const PART_VERSION: &str = env!("CARGO_PKG_VERSION");
 mod app;
 mod backend;
 mod gpu;

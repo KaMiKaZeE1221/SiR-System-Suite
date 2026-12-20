@@ -299,7 +299,7 @@ impl PulseApp {
             },
             Card {
                 title: "Behaviour",
-                description: "Control how SiR System Suite refreshes and stays available.",
+                description: if bus::embedded() { "How the System pages refresh and behave." } else { "Control how SiR System Suite refreshes and stays available." },
                 rows: vec![
                     Row {
                         title: "Update speed",

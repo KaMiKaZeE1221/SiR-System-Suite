@@ -1386,7 +1386,7 @@ impl NativeMonitorApp {
         let _ = ctx;
     }
 
-    fn quit(&mut self) {
+    pub(crate) fn quit(&mut self) {
         self.shutdown();
         std::process::exit(0);
     }
@@ -2272,7 +2272,7 @@ fn run(
 
 /// Starts a new copy of SiR (used to switch between windowless and windowed running).
 /// It waits for this copy to exit before taking over.
-fn relaunch_self() {
+pub(crate) fn relaunch_self() {
     if let Ok(exe) = std::env::current_exe() {
         let mut command = std::process::Command::new(exe);
         command.arg("--sir-session-handoff");

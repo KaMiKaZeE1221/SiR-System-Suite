@@ -14,7 +14,7 @@ const GUIDE: &[(&str, &str, &[&str])] = &[
         &[
             "**Built-in Sensors** provides CPU load, memory, drives, network and FPS telemetry without another monitoring app.",
             "**Enhanced Hardware Sensors** adds supported GPU, temperature, clock, power, voltage, and fan readings.",
-            "Enable it in **Settings → Monitoring → Sensor Sources**. Most enhanced readings need administrator rights and the PawnIO driver.",
+            "Enable it in **Settings → Monitor → Sensors → Sensor Sources**. Most enhanced readings need administrator rights and the PawnIO driver.",
             "If several sources expose similar sensors, keep one preferred source first to avoid duplicate categories while building your layout.",
         ],
     ),
@@ -104,7 +104,7 @@ const FAN_GUIDE: &[(&str, &str, &[&str])] = &[
         "1) Before You Start",
         &[
             "Fan control needs **Enhanced Hardware Sensors**. Use **Enable Enhanced Sensors** in the Fan Control header; SiR restarts with administrator rights.",
-            "The **PawnIO** low-level hardware driver must be installed (Settings → Monitoring → Sensor Sources shows an install button if it is missing).",
+            "The **PawnIO** low-level hardware driver must be installed (Settings → Monitor → Sensors → Sensor Sources shows an install button if it is missing).",
             "Only channels your motherboard or GPU lets software write are listed as writable. **Pumps, AIOs and PSU fans are protected** and always stay on hardware automatic control.",
             "If no writable controls are detected, your board's fan chip may not be supported or may be locked by firmware; leave fan control to the BIOS in that case.",
         ],
@@ -408,6 +408,7 @@ impl NativeMonitorApp {
         }
         let mut imported = *imported;
         let behavior = imported.imported_behavior.take();
+        let suite_parts = imported.imported_suite.take();
         self.settings.apply_import(imported);
         // An Electron backup also carries the startup/tray/logging/Discord switches.
         if let Some(serde_json::Value::Object(values)) = behavior {
@@ -446,6 +447,14 @@ impl NativeMonitorApp {
             self.notify("Settings imported and reloaded.");
         } else {
             self.notify("Settings imported.");
+        }
+        // A suite backup also holds the System and Network settings. Those parts read
+        // their settings only at start-up, so they are applied by a restart.
+        if let Some(parts) = suite_parts
+            && crate::suite::stage_parts_import(&parts)
+        {
+            crate::relaunch_self();
+            self.quit();
         }
     }
 
