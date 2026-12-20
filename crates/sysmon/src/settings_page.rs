@@ -247,15 +247,16 @@ impl NativeMonitorApp {
     }
 
     /// Lays sections out as cards in two columns, each column filled top-down so a
-    /// tall card never leaves a gap beside it.
+    /// tall card never leaves a gap beside it. The cards and the controls inside them
+    /// are drawn like the System and Network settings cards.
     fn section_cards(&mut self, ui: &mut Ui, theme: &Theme, sections: &[(&'static str, &'static str)], width: f32) {
+        crate::kit::set_suite_style(true);
         let gap = 14.0;
         let columns = if width >= 900.0 && sections.len() > 1 { 2 } else { 1 };
         let column_width = (width - gap * (columns as f32 - 1.0)) / columns as f32;
         let origin = ui.cursor().min;
         let mut bottoms = vec![origin.y; columns];
-        for (title, glyph) in sections {
-            // Next card goes in the shortest column.
+        for (title, _glyph) in sections {
             let column = (0..columns).min_by(|a, b| bottoms[*a].total_cmp(&bottoms[*b])).unwrap_or(0);
             let top_left = Pos2::new(origin.x + column as f32 * (column_width + gap), bottoms[column]);
             let mut child = ui.new_child(
@@ -266,30 +267,56 @@ impl NativeMonitorApp {
             let response = egui::Frame::new()
                 .fill(theme.card)
                 .stroke(Stroke::new(1.0, theme.outline))
-                .corner_radius(12)
-                .inner_margin(egui::Margin { left: 20, right: 20, top: 18, bottom: 20 })
+                .corner_radius(11)
+                .inner_margin(egui::Margin { left: 20, right: 20, top: 18, bottom: 18 })
                 .show(&mut child, |ui| {
-                    ui.set_width(column_width - 40.0);
-                    ui.spacing_mut().item_spacing.y = 9.0;
-                    ui.horizontal(|ui| {
-                        let (box_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                        ui.painter().rect_filled(box_rect, 8.0, theme.accent.gamma_multiply(0.14));
-                        ui.painter().text(box_rect.center(), Align2::CENTER_CENTER, *glyph, Theme::fixed_icon(14.0), theme.accent_light);
-                        ui.add_space(10.0);
-                        ui.label(RichText::new(*title).font(Theme::fixed_bold(15.0)).color(theme.text));
-                    });
-                    let separator = ui.cursor().top() + 4.0;
-                    ui.painter().line_segment(
-                        [Pos2::new(ui.min_rect().left(), separator), Pos2::new(ui.min_rect().left() + column_width - 40.0, separator)],
-                        Stroke::new(1.0, theme.outline),
-                    );
-                    ui.add_space(10.0);
+                    let inner = column_width - 40.0;
+                    ui.set_width(inner);
+                    ui.spacing_mut().item_spacing.y = 10.0;
+                    // Title and description, then a hairline: the System settings card head.
+                    ui.label(RichText::new(*title).font(Theme::fixed_bold(14.0)).color(theme.text));
+                    ui.add_space(-6.0);
+                    ui.add(egui::Label::new(RichText::new(section_description(title)).font(egui::FontId::new(12.5, egui::FontFamily::Name("regular".into()))).color(theme.muted)).wrap());
+                    let y = ui.cursor().top() + 4.0;
+                    let left = ui.min_rect().left();
+                    ui.painter().line_segment([Pos2::new(left, y), Pos2::new(left + inner, y)], Stroke::new(1.0, theme.outline));
+                    ui.add_space(8.0);
                     self.section_content(ui, theme, title);
                 });
             bottoms[column] = response.response.rect.bottom() + gap;
         }
+        crate::kit::set_suite_style(false);
         let bottom = bottoms.iter().copied().fold(origin.y, f32::max);
         ui.allocate_rect(Rect::from_min_max(origin, Pos2::new(origin.x + width, bottom)), Sense::hover());
     }
 }
 
+/// One line under each Monitor settings card title, like the System settings cards.
+fn section_description(title: &str) -> &'static str {
+    match title {
+        "Color Theme" => "Light or dark, and the accent colour used across the whole suite",
+        "Layout" => "Card sizes for the dashboard, Summary mode and the browser view",
+        "Font Settings" => "Text size and typeface of the dashboard cards",
+        "Animations" => "Motion for menus, dialogs, the dashboard and icons",
+        "On-Screen Overlay" => "Readings shown above games and desktop apps",
+        "Temperature Unit" => "How temperatures are shown everywhere",
+        "Custom Colors" => "Colours of the text, values and graphs on sensor cards",
+        "Style" => "Visual style preset for the dashboard and Web Monitor",
+        "Refresh Rate" => "How often sensors are read and how much history graphs keep",
+        "Sensor Sources" => "Where hardware readings come from",
+        "Ping Host" => "The host the dashboard's ping card measures",
+        "Visible Sensors" => "Which sensor groups appear as dashboard cards",
+        "Sensor Selection" => "Show, hide, rename and reorder single sensors",
+        "Sensor Alerts" => "Notify when a reading crosses a limit",
+        "Backup / Restore" => "Export or import all Monitor settings as a file",
+        "Profiles" => "Saved sets of settings you can switch between",
+        "Web Monitor" => "View the dashboard from a phone or another PC on your network",
+        "Discord Rich Presence" => "Show what your PC is doing on your Discord profile",
+        "Startup & Tray" => "How SiR System Suite starts, closes and uses the system tray",
+        "Performance" => "Rendering and caching options",
+        "Recovery & Logging" => "Crash recovery and diagnostic logs",
+        "App Updates" => "Version checks for SiR System Suite",
+        "Versions" => "Versions of the suite and the components it uses",
+        _ => "",
+    }
+}

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2 - 2026-12-21
+
+- **Monitor settings look like the rest of the suite.** Switches are flat rows with the switch on the right, choices use the quiet accent style, and fields and buttons use the same raised fill as the System and Network settings. The text size stays fixed on the settings pages.
+- The Dashboard header no longer has its own Fan Control button or Settings gear; both are in the side panel.
+
 ## 0.1.1 - 2026-12-21
 
 - **Settings pages with header tabs.** Monitor, System and Network settings each have one heading and a row of tabs, one per category, and the suite remembers the tab you were on. Monitor settings no longer show the sensor cards.

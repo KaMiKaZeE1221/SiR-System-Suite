@@ -51,9 +51,7 @@ impl NativeMonitorApp {
         let buttons = ui.scope_builder(egui::UiBuilder::new().max_rect(buttons_rect), |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                if theme::icon_button(ui, &theme, icon::GEAR, settings_open, "Settings").clicked() {
-                    clicked = Some("settings");
-                }
+                // Settings and Fan Control are in the suite navigation, so they are not repeated here.
                 if theme::icon_button(ui, &theme, icon::BOOK, false, "Setup Guide").clicked() {
                     clicked = Some("guide");
                 }
@@ -130,14 +128,6 @@ impl NativeMonitorApp {
                 {
                     clicked = Some("reset");
                 }
-                let (fan_icon, fan_label) = if fan_view {
-                    (icon::ARROW_LEFT, "Exit Fan Control")
-                } else {
-                    (icon::FAN, "Fan Control")
-                };
-                if theme::pill_button(ui, &theme, fan_icon, fan_label, fan_view).clicked() {
-                    clicked = Some("fan");
-                }
                 let summary_label = if summary && !fan_view {
                     "Exit Summary Mode"
                 } else {
@@ -148,7 +138,8 @@ impl NativeMonitorApp {
                 } else {
                     icon::GRID_1X2_FILL
                 };
-                if theme::pill_button(
+                if !fan_view
+                    && theme::pill_button(
                     ui,
                     &theme,
                     summary_icon,

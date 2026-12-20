@@ -18,15 +18,38 @@ use crate::theme::{Theme, icon};
 // Fonts and colours
 // ---------------------------------------------------------------------------
 
+thread_local! {
+    static SUITE_STYLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While on, the widgets are drawn the way the System and Network settings draw
+/// theirs: flat rows with hairline separators, one text size, regular weights and
+/// quiet accent selections. The Monitor settings page turns it on while it draws.
+pub fn set_suite_style(on: bool) {
+    SUITE_STYLE.with(|cell| cell.set(on));
+}
+
+pub fn suite_style() -> bool {
+    SUITE_STYLE.with(|cell| cell.get())
+}
+
+/// Raised fill used by fields and buttons in the suite style.
+fn suite_raised(theme: &Theme) -> Color32 {
+    mix(theme.card, theme.text, if theme.dark { 0.045 } else { 0.03 })
+}
+
 /// `var(--font-scale)`.
 pub fn scale(theme: &Theme) -> f32 {
+    if suite_style() {
+        return 1.04;
+    }
     theme.scale * 1.28
 }
 
 /// `--font-weight-regular` (500, or 700 with Bold Text).
 pub fn regular(theme: &Theme, css: f32) -> FontId {
     let size = css * scale(theme);
-    if theme.bold {
+    if theme.bold && !suite_style() {
         Theme::fixed_bold(size)
     } else {
         FontId::new(size, egui::FontFamily::Name("regular".into()))
@@ -36,7 +59,7 @@ pub fn regular(theme: &Theme, css: f32) -> FontId {
 /// `--font-weight-medium` (600, or 700 with Bold Text).
 pub fn medium(theme: &Theme, css: f32) -> FontId {
     let size = css * scale(theme);
-    if theme.bold {
+    if theme.bold && !suite_style() {
         Theme::fixed_bold(size)
     } else {
         Theme::fixed_semibold(size)
@@ -54,6 +77,9 @@ pub fn icon_font(theme: &Theme, css: f32) -> FontId {
 
 /// `--text-secondary`.
 pub fn secondary(theme: &Theme) -> Color32 {
+    if suite_style() {
+        return theme.muted;
+    }
     theme.label
 }
 
@@ -63,6 +89,9 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 /// Switch rows, colour rows and other "card" controls.
 pub fn card_fill(theme: &Theme) -> Color32 {
+    if suite_style() {
+        return suite_raised(theme);
+    }
     if theme.dark {
         Color32::from_rgb(0x0a, 0x0a, 0x0a)
     } else {
@@ -71,6 +100,9 @@ pub fn card_fill(theme: &Theme) -> Color32 {
 }
 
 pub fn card_border(theme: &Theme) -> Color32 {
+    if suite_style() {
+        return theme.outline;
+    }
     if theme.dark {
         Color32::from_rgb(0x2c, 0x2c, 0x2c)
     } else {
@@ -80,6 +112,9 @@ pub fn card_border(theme: &Theme) -> Color32 {
 
 /// `.detection-select` and inputs.
 pub fn field_fill(theme: &Theme) -> Color32 {
+    if suite_style() {
+        return suite_raised(theme);
+    }
     if theme.dark {
         Color32::BLACK
     } else {
@@ -88,6 +123,9 @@ pub fn field_fill(theme: &Theme) -> Color32 {
 }
 
 pub fn field_border(theme: &Theme) -> Color32 {
+    if suite_style() {
+        return mix(theme.outline, theme.text, 0.08);
+    }
     if theme.dark {
         Color32::from_rgb(0x38, 0x38, 0x38)
     } else {
@@ -97,6 +135,9 @@ pub fn field_border(theme: &Theme) -> Color32 {
 
 /// `.test-btn`.
 pub fn button_fill(theme: &Theme) -> Color32 {
+    if suite_style() {
+        return suite_raised(theme);
+    }
     if theme.dark {
         Color32::from_rgb(0x14, 0x14, 0x14)
     } else {
@@ -105,6 +146,9 @@ pub fn button_fill(theme: &Theme) -> Color32 {
 }
 
 pub fn button_border(theme: &Theme) -> Color32 {
+    if suite_style() {
+        return mix(theme.outline, theme.text, 0.08);
+    }
     if theme.dark {
         Color32::from_rgb(0x39, 0x39, 0x39)
     } else {
@@ -242,6 +286,10 @@ pub fn note_colored(ui: &mut Ui, theme: &Theme, text: &str, color: Color32) {
 
 /// Small bold caption above a field (`.settings-field-stack > span`).
 pub fn caption(ui: &mut Ui, theme: &Theme, text: &str) {
+    if suite_style() {
+        ui.label(egui::RichText::new(text).font(Theme::fixed_semibold(12.0)).color(theme.text));
+        return;
+    }
     ui.label(
         egui::RichText::new(text)
             .font(bold(theme, 10.0))
@@ -318,7 +366,26 @@ pub fn paint_switch_card(
         *on = !*on;
         response.mark_changed();
     }
-    if ui.is_rect_visible(rect) {
+    if ui.is_rect_visible(rect) && suite_style() {
+        // A settings row like System and Network: label left, switch right, hairline below.
+        let alpha = if enabled { 1.0 } else { 0.48 };
+        if enabled && response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, theme.text.gamma_multiply(0.03));
+        }
+        ui.painter().line_segment(
+            [Pos2::new(rect.left(), rect.bottom() - 0.5), Pos2::new(rect.right(), rect.bottom() - 0.5)],
+            Stroke::new(1.0, theme.outline),
+        );
+        let text_color = theme.text.gamma_multiply(alpha);
+        let galley = galley(ui, label, regular(theme, 12.5), text_color, rect.width() - 34.0 - 16.0);
+        ui.painter().galley(Pos2::new(rect.left() + 2.0, rect.center().y - galley.size().y / 2.0), galley, text_color);
+        let switch = Rect::from_min_size(Pos2::new(rect.right() - 2.0 - 34.0, rect.center().y - 9.5), Vec2::new(34.0, 19.0));
+        let t = ui.ctx().animate_bool_with_time(id.with("t"), *on, 0.18);
+        // A child that takes no room in the layout (a scope would add a row gap).
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(switch));
+        child.set_opacity(alpha);
+        paint_switch(&child, theme, switch, *on, t);
+    } else if ui.is_rect_visible(rect) {
         let hovered = enabled && response.hovered();
         let (mut fill, mut border) = (card_fill(theme), card_border(theme));
         if style == CardStyle::Highlight {
@@ -371,6 +438,10 @@ pub fn paint_switch_card(
 }
 
 fn switch_card_height(ui: &Ui, theme: &Theme, label: &str, width: f32) -> f32 {
+    if suite_style() {
+        let galley = galley(ui, label, regular(theme, 12.5), theme.text, width - 34.0 - 16.0);
+        return (galley.size().y + 22.0).max(44.0).round();
+    }
     let text_width = width - 18.0 - 34.0 - 9.0;
     let galley = galley(ui, label, medium(theme, 12.0), theme.text, text_width);
     (galley.size().y + 16.0).max(40.0).round()
@@ -393,7 +464,12 @@ pub fn switch_row_styled(
     let height = switch_card_height(ui, theme, label, width);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let id = ui.scope_id().with(("switch-row", label));
-    paint_switch_card(ui, theme, rect, label, on, enabled, style, id).changed()
+    let changed = paint_switch_card(ui, theme, rect, label, on, enabled, style, id).changed();
+    if suite_style() {
+        // Flat rows follow each other without a gap, like the System settings rows.
+        ui.add_space(-ui.spacing().item_spacing.y);
+    }
+    changed
 }
 
 /// Number of grid columns for `repeat(auto-fit, minmax(min, 1fr))`.
@@ -409,26 +485,37 @@ pub fn switch_grid(
     items: &mut [(&str, &mut bool)],
     enabled: bool,
 ) -> Option<usize> {
-    let gap = 7.0;
+    let gap = if suite_style() { 0.0 } else { 7.0 };
     let width = ui.available_width();
-    let count = columns(width, min_column, gap).min(items.len().max(1));
-    let column_width = ((width - gap * (count as f32 - 1.0)) / count as f32).floor();
+    let col_gap = if suite_style() { 24.0 } else { gap };
+    let count = columns(width, min_column, col_gap).min(items.len().max(1));
+    let column_width = ((width - col_gap * (count as f32 - 1.0)) / count as f32).floor();
     let mut toggled = None;
     let base = ui.scope_id().with((
         "switch-grid",
         items.first().map(|(label, _)| *label).unwrap_or(""),
     ));
     let previous = ui.spacing().item_spacing.y;
+    // Suite style: rows sit directly on each other, so lay the whole grid out in one block.
+    let heights: Vec<f32> = items
+        .chunks(count)
+        .map(|chunk| chunk.iter().map(|(label, _)| switch_card_height(ui, theme, label, column_width)).fold(40.0, f32::max))
+        .collect();
+    let block = suite_style().then(|| ui.allocate_exact_size(Vec2::new(width, heights.iter().sum()), Sense::hover()).0);
+    let mut block_y = block.map(|rect| rect.top()).unwrap_or(0.0);
     for (row, chunk) in items.chunks_mut(count).enumerate() {
-        let height = chunk
-            .iter()
-            .map(|(label, _)| switch_card_height(ui, theme, label, column_width))
-            .fold(40.0, f32::max);
-        let (row_rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+        let height = heights[row];
+        let row_rect = if let Some(block) = block {
+            let rect = Rect::from_min_size(Pos2::new(block.left(), block_y), Vec2::new(width, height));
+            block_y += height;
+            rect
+        } else {
+            ui.allocate_exact_size(Vec2::new(width, height), Sense::hover()).0
+        };
         for (column, (label, on)) in chunk.iter_mut().enumerate() {
             let rect = Rect::from_min_size(
                 Pos2::new(
-                    row_rect.left() + column as f32 * (column_width + gap),
+                    row_rect.left() + column as f32 * (column_width + col_gap),
                     row_rect.top(),
                 ),
                 Vec2::new(column_width, height),
@@ -448,9 +535,13 @@ pub fn switch_grid(
                 toggled = Some(row * count + column);
             }
         }
-        ui.add_space(gap - previous);
+        if block.is_none() {
+            ui.add_space(gap - previous);
+        }
     }
-    ui.add_space(previous - gap);
+    if block.is_none() {
+        ui.add_space(previous - gap);
+    }
     toggled
 }
 
@@ -725,8 +816,19 @@ pub fn choice_grid(
             let response = ui.interact(rect, base.with((row, column)), Sense::click());
             let active = *current == choice.value;
             let hovered = response.hovered();
-            let text_color = if active { ON_ACCENT } else { theme.text };
-            if active {
+            let text_color = if active && suite_style() {
+                theme.accent_light
+            } else if active {
+                ON_ACCENT
+            } else {
+                theme.text
+            };
+            if active && suite_style() {
+                ui.painter().rect(rect, 8.0, theme.accent.gamma_multiply(0.14), Stroke::new(1.0, theme.accent.gamma_multiply(0.45)), StrokeKind::Inside);
+            } else if !active && suite_style() {
+                let fill = if hovered { mix(suite_raised(theme), theme.text, 0.04) } else { suite_raised(theme) };
+                ui.painter().rect(rect, 8.0, fill, Stroke::new(1.0, button_border(theme)), StrokeKind::Inside);
+            } else if active {
                 let (from, to) = accent_stops(theme);
                 paint_gradient(
                     ui,
@@ -857,6 +959,9 @@ fn paint_field_frame(ui: &Ui, theme: &Theme, rect: Rect, focused: bool, hovered:
 }
 
 pub fn field_height(theme: &Theme) -> f32 {
+    if suite_style() {
+        return 34.0;
+    }
     (12.0 * scale(theme) * 1.35 + 18.0).max(39.0).round()
 }
 
