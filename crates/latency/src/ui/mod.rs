@@ -1,4 +1,4 @@
-//! The native SiR Latency Monitor window: a port of renderer/index.html + app.js drawn
+//! The native SiR System Suite window: a port of renderer/index.html + app.js drawn
 //! with egui. Layout numbers come straight from styles.css.
 
 pub mod chart;
@@ -204,6 +204,7 @@ pub struct App {
     styled: bool,
 
     updates: updates::Updates,
+    look_revision: u64,
 }
 
 impl App {
@@ -274,6 +275,7 @@ impl App {
             exiting: false,
             styled: false,
             updates: updates::Updates::default(),
+            look_revision: bus::look::revision(),
         };
         app.sync_settings(&ctx);
         app
@@ -594,7 +596,7 @@ impl App {
     fn remove_host(&mut self, host: &Host, ctx: &egui::Context) {
         self.ask(
             "Remove target?",
-            format!("SiR Latency Monitor will stop monitoring {} ({}). Existing log files are kept.", host.label, host.address),
+            format!("SiR System Suite will stop monitoring {} ({}). Existing log files are kept.", host.label, host.address),
             "Remove",
             true,
             ConfirmAction::RemoveHost(host.clone()),
@@ -1221,9 +1223,9 @@ fn palette_patch(p: &[String; 8], custom: bool) -> Value {
 fn create_tray(ctx: &egui::Context, tx: Sender<UiMsg>, paused: bool) -> Option<Tray> {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{MouseButton, TrayIconBuilder, TrayIconEvent};
-    let open = MenuItem::new("Open SiR Latency Monitor", true, None);
+    let open = MenuItem::new("Open SiR System Suite", true, None);
     let pause = MenuItem::new(if paused { "Resume monitoring" } else { "Pause monitoring" }, true, None);
-    let quit = MenuItem::new("Quit SiR Latency Monitor", true, None);
+    let quit = MenuItem::new("Quit SiR System Suite", true, None);
     let menu = Menu::new();
     menu.append(&open).ok()?;
     menu.append(&PredefinedMenuItem::separator()).ok()?;
@@ -1234,7 +1236,7 @@ fn create_tray(ctx: &egui::Context, tx: Sender<UiMsg>, paused: bool) -> Option<T
         .with_menu(Box::new(menu))
         // Menu on right click only: a single left click does nothing.
         .with_menu_on_left_click(false)
-        .with_tooltip("SiR Latency Monitor");
+        .with_tooltip("SiR System Suite");
     if let Ok(icon) = tray_icon::Icon::from_resource(1, Some((32, 32))) {
         builder = builder.with_icon(icon);
     }
@@ -1342,6 +1344,13 @@ impl App {
     /// Background work for one frame; runs every frame inside the suite, also while
     /// another part's page is on screen.
     pub fn tick(&mut self, ctx: &egui::Context) {
+        let look = bus::look::revision();
+        if look != self.look_revision {
+            // The suite's colours changed: rebuild the palette on the next settings sync.
+            self.look_revision = look;
+            self.rev = u64::MAX;
+            self.pal_key.clear();
+        }
         self.handle_messages(ctx);
         self.sync_settings(ctx);
         self.receive_updates(ctx);
@@ -1368,11 +1377,17 @@ impl App {
         self.view
     }
 
+    pub fn core(&self) -> &Shared {
+        &self.core
+    }
+
     /// Opens a view (the suite's navigation).
     pub fn open_view(&mut self, view: View, ctx: &egui::Context) {
         if self.view != view {
             self.set_view(view, ctx);
         }
+        // Coming from another page of the suite always starts at the top.
+        self.scroll_reset = true;
     }
 
     /// Saves the window state and stops probing, logging and the web dashboard.

@@ -186,7 +186,7 @@ impl NativeMonitorApp {
         // The title gives way to the buttons (ellipsis) when the settings panel narrows the header.
         let title_width = (buttons.response.rect.left() - 16.0 - x).max(40.0);
         let mut job = egui::text::LayoutJob::simple_singleline(
-            "SiR System Monitor".to_owned(),
+            "SiR System Suite".to_owned(),
             Theme::fixed_bold(28.0),
             theme.text,
         );

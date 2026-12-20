@@ -132,7 +132,7 @@ impl PulseApp {
             w::image_contain(&painter, Rect::from_center_size(Pos2::new(x + 10.5, center), Vec2::splat(21.0)), texture);
         }
         x += 21.0 + 9.0;
-        let name = w::text(&painter, Pos2::new(x, center), Align2::LEFT_CENTER, "SiR Task Manager", font(12.0, 650), theme.text, f32::INFINITY);
+        let name = w::text(&painter, Pos2::new(x, center), Align2::LEFT_CENTER, "SiR System Suite", font(12.0, 650), theme.text, f32::INFINITY);
         x = name.right() + 9.0 + 3.0;
         painter.vline(x.round() + 0.5, (center - 6.5)..=(center + 6.5), Stroke::new(1.0, theme.border_strong));
         x += 1.0 + 3.0 + 9.0;
@@ -198,7 +198,7 @@ impl PulseApp {
             let title_height = 17.0 * 1.33;
             let total = title_height + 2.0 + 13.0;
             let top = brand.center().y - total / 2.0;
-            w::spaced(&painter, Pos2::new(x, top), Align2::LEFT_TOP, "SiR Task Manager", font(17.0, 700), theme.text, 0.1, inner.right() - x);
+            w::spaced(&painter, Pos2::new(x, top), Align2::LEFT_TOP, "SiR System Suite", font(17.0, 700), theme.text, 0.1, inner.right() - x);
             w::spaced(&painter, Pos2::new(x, top + title_height + 2.0), Align2::LEFT_TOP, "SYSTEM INTELLIGENCE", font(10.0, 400), theme.muted, 0.5, inner.right() - x);
         }
         let mut y = brand.bottom() + 22.0;
@@ -345,7 +345,7 @@ impl PulseApp {
 
         // Toolbar actions, aligned to the bottom of the heading.
         let bottom = rect.bottom();
-        let run_label = "＋  Run new task";
+        let run_label = "+  Run new task";
         let run_width = w::button_width(&painter, run_label, theme.nav);
         let run = Rect::from_min_size(Pos2::new(rect.right() - run_width, bottom - 34.0), Vec2::new(run_width, 34.0));
         let mut run_ui = ui.new_child(egui::UiBuilder::new().max_rect(run));
@@ -357,8 +357,13 @@ impl PulseApp {
         let fill = if response.hovered() { theme::brighten(theme.surface2, 1.11) } else { theme.surface2 };
         w::boxed(&painter, temp, 8.0, fill, theme.border_strong);
         w::paint_glyph(&painter, temp.center(), theme.nav * 1.3, theme.text, "🌡");
-        if response.on_hover_text("Open SiR System Monitor").on_hover_cursor(CursorIcon::PointingHand).clicked() {
-            self.open_system_monitor();
+        let hint = if bus::embedded() { "Open the sensor dashboard" } else { "Open SiR System Monitor" };
+        if response.on_hover_text(hint).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            if bus::embedded() {
+                bus::requests::send(bus::requests::Request::OpenDashboard);
+            } else {
+                self.open_system_monitor();
+            }
         }
         if self.page.is_searchable() {
             let search_width = if self.narrow() { 190.0 } else { 248.0 };

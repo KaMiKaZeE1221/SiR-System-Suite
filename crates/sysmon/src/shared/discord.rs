@@ -50,7 +50,7 @@ impl DiscordPresence {
                     .assets(
                         activity::Assets::new()
                             .large_image("sir_sm_circle")
-                            .large_text("SiR System Monitor")
+                            .large_text("SiR System Suite")
                             .small_image("sir_sm_circle")
                             .small_text(&small_text),
                     )

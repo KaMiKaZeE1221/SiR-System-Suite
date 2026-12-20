@@ -128,7 +128,7 @@ impl NativeMonitorApp {
         });
         let animations = &layout.animations;
         json!({
-            "app": "SiR System Monitor",
+            "app": "SiR System Suite",
             "version": env!("CARGO_PKG_VERSION"),
             "updatedAt": if self.snapshot.captured_at_ms > 0 { self.snapshot.captured_at_ms } else { now_ms() },
             "mode": "builtin",

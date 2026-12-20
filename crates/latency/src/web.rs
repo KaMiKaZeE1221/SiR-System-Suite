@@ -1,4 +1,4 @@
-﻿//! Port of src/web.js: the optional read-only web dashboard + JSON API.
+//! Port of src/web.js: the optional read-only web dashboard + JSON API.
 
 use crate::systeminfo::local_interfaces;
 use axum::body::Body;
@@ -146,9 +146,9 @@ fn unauthorized_page() -> String {
         "<!doctype html>",
         "<meta charset=\"utf-8\">",
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
-        "<title>SiR Latency Monitor - access key required</title>",
+        "<title>SiR System Suite - access key required</title>",
         "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0b0d;color:#e8eaed;font:14px/1.6 \"Segoe UI\",system-ui,sans-serif}main{max-width:420px;padding:32px;text-align:center}h1{font-size:20px;margin:0 0 8px}p{color:#9aa1ab;margin:0}code{display:inline-block;margin-top:14px;padding:5px 8px;border-radius:6px;background:#14161a;color:#cbd5e1}</style>",
-        "<main><h1>Access key required</h1><p>Open the link shown in SiR Latency Monitor &rarr; Settings &rarr; Web access.</p><code>?token=&lt;key&gt;</code></main>",
+        "<main><h1>Access key required</h1><p>Open the link shown in SiR System Suite &rarr; Settings &rarr; Web access.</p><code>?token=&lt;key&gt;</code></main>",
     ]
     .join("")
 }
@@ -341,7 +341,7 @@ async fn handle(State(server): State<WebServer>, ConnectInfo(addr): ConnectInfo<
     // LAN mode is enforced by source address as well as by the access key.
     if config.scope != "wan" && !is_lan_address(&remote) {
         server.note(&method, &path, 403, &remote);
-        return send(&method, 403, "text/plain; charset=utf-8", b"Forbidden - SiR Latency Monitor web access is limited to the local network.".to_vec(), &[]);
+        return send(&method, 403, "text/plain; charset=utf-8", b"Forbidden - SiR System Suite web access is limited to the local network.".to_vec(), &[]);
     }
 
     if method != Method::GET && method != Method::HEAD {

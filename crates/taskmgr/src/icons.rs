@@ -423,7 +423,7 @@ impl IconStore {
         std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         let file = format!("{key}.png");
         if !save_png(&image, &directory.join(&file)) {
-            return Err("SiR Task Manager could not save the custom icon.".into());
+            return Err("SiR System Suite could not save the custom icon.".into());
         }
         let mut overrides = self.overrides.lock().unwrap_or_else(|poison| poison.into_inner());
         overrides.insert(

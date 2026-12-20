@@ -46,7 +46,7 @@ impl App {
     pub(super) fn receive_updates(&mut self, ctx: &egui::Context) {
         if !self.updates.started {
             self.updates.started = true;
-            if self.s.auto_check_for_updates {
+            if self.s.auto_check_for_updates && !bus::embedded() {
                 self.start_update_check(ctx, true);
             }
         }
@@ -57,9 +57,9 @@ impl App {
                 if let Ok(status) = &result {
                     if status["updateAvailable"].as_bool() == Some(true) {
                         let version = status["latestVersion"].as_str().unwrap_or("?").to_string();
-                        self.toast("Update available", format!("SiR Latency Monitor {version} is ready to install from Settings › About."), Tone::Info, ctx);
+                        self.toast("Update available", format!("SiR System Suite {version} is ready to install from Settings › About."), Tone::Info, ctx);
                     } else if !silent {
-                        self.toast("You're up to date", format!("SiR Latency Monitor {} is the latest version.", env!("CARGO_PKG_VERSION")), Tone::Info, ctx);
+                        self.toast("You're up to date", format!("SiR System Suite {} is the latest version.", env!("CARGO_PKG_VERSION")), Tone::Info, ctx);
                     }
                 }
                 // A failed startup check stays quiet; the About pane shows the error.

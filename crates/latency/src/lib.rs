@@ -1,4 +1,4 @@
-//! SiR Latency Monitor (formerly NetPulse): a native (egui) port of the Electron latency monitor.
+//! SiR System Suite (formerly NetPulse): a native (egui) port of the Electron latency monitor.
 
 mod core;
 mod logger;
@@ -17,6 +17,21 @@ use eframe::egui;
 use platform::InstanceGuard;
 
 pub use ui::View;
+
+/// One latency target's live numbers, as the suite's dashboard shows them.
+#[derive(Clone, Debug, Default)]
+pub struct TargetReading {
+    pub id: String,
+    pub label: String,
+    pub address: String,
+    /// Last round trip in ms, `None` while waiting or after a lost probe.
+    pub latency: Option<f64>,
+    pub average: Option<f64>,
+    pub jitter: Option<f64>,
+    pub loss: Option<f64>,
+    /// At least one probe was sent.
+    pub probed: bool,
+}
 
 /// The Latency Monitor part inside SiR System Suite: its probe runtime and its UI.
 pub struct LatencyPart {
@@ -37,6 +52,40 @@ impl LatencyPart {
         let core = core::Core::start(runtime.handle().clone());
         let app = ui::App::new(ctx, core, None, false, false, None);
         Self { app, runtime: Some(runtime) }
+    }
+
+    /// Live readings of every enabled target, for the suite's dashboard sensors.
+    pub fn readings(&self) -> Vec<TargetReading> {
+        let core = self.app.core();
+        let settings = core.settings();
+        let stats = core.stats.lock();
+        settings
+            .hosts
+            .iter()
+            .filter(|host| host.enabled)
+            .map(|host| {
+                let stat = stats.get(&host.id);
+                TargetReading {
+                    id: host.id.clone(),
+                    label: host.label.clone(),
+                    address: host.address.clone(),
+                    latency: stat.filter(|stat| stat.last_ok).and_then(|stat| stat.last),
+                    average: stat.and_then(model::host_average),
+                    jitter: stat.and_then(model::host_jitter),
+                    loss: stat.map(model::host_loss),
+                    probed: stat.is_some_and(|stat| stat.sent > 0),
+                }
+            })
+            .collect()
+    }
+
+    /// Adds a target (from the suite, such as Network Control's "Monitor latency").
+    pub fn add_target(&self, label: &str, address: &str) -> Result<(), String> {
+        let core = self.app.core();
+        if core.settings().hosts.iter().any(|host| host.address.eq_ignore_ascii_case(address)) {
+            return Err(format!("{address} is already a latency target."));
+        }
+        core.add_host(serde_json::json!({ "label": label, "address": address, "category": "wan", "mode": "icmp", "enabled": true }))
     }
 
     pub fn shutdown(&mut self) {

@@ -352,6 +352,33 @@ impl Snapshot {
         self.regroup();
     }
 
+    /// Adds one set of sensors per enabled Latency Monitor target to the PING card.
+    /// Only the live latency is shown by default; average, jitter and loss can be
+    /// ticked in Sensor Selection.
+    fn add_latency_targets(&mut self, targets: &[latency::TargetReading]) {
+        let round = |value: f64| (value * 100.0).round() / 100.0;
+        for target in targets {
+            let waiting = || Value::String(if target.probed { "Lost".into() } else { "Detecting...".into() });
+            let rows = [
+                ("ms", format!("{} ({})", target.label, target.address), target.latency.map(round).map(Value::from).unwrap_or_else(waiting), "ms", true),
+                ("avg", format!("{} average", target.label), target.average.map(round).map(Value::from).unwrap_or(Value::Null), "ms", false),
+                ("jitter", format!("{} jitter", target.label), target.jitter.map(round).map(Value::from).unwrap_or(Value::Null), "ms", false),
+                ("loss", format!("{} packet loss", target.label), target.loss.map(round).map(Value::from).unwrap_or(Value::Null), "%", false),
+            ];
+            for (suffix, name, value, units, default_enabled) in rows {
+                self.sensors.push(Sensor {
+                    id: format!("latency_target_{}_{suffix}", target.id),
+                    name,
+                    value,
+                    units: units.to_owned(),
+                    group: "latency".to_owned(),
+                    default_enabled,
+                });
+            }
+        }
+        self.regroup();
+    }
+
     /// Replaces the APP card readings (SiR's own resource use and collector timing).
     fn set_app(&mut self, rows: Vec<(&str, &str, f64, &str, bool)>) {
         self.sensors.retain(|sensor| sensor.group != "app");
@@ -739,7 +766,7 @@ impl NativeMonitorApp {
         if app.settings.web_monitor.auto_start || app.settings.web_monitor.enabled {
             app.start_web_monitor();
         }
-        if app.behavior_flag("autoCheckForUpdates") {
+        if app.behavior_flag("autoCheckForUpdates") && !updater::REPOSITORY.is_empty() {
             app.check_for_updates(&ctx);
         }
         app.bridge.write_system_log(
@@ -818,6 +845,15 @@ impl NativeMonitorApp {
             self.theme = Theme::from_layout(layout, system_dark);
             self.theme.apply_visuals(ctx);
             self.appearance_key = key;
+            let rgb = |color: egui::Color32| [color.r(), color.g(), color.b()];
+            bus::look::set(bus::look::Look {
+                dark: self.theme.dark,
+                accent: rgb(self.theme.accent),
+                bg: rgb(self.theme.bg),
+                surface: rgb(self.theme.card),
+                text: rgb(self.theme.text),
+                muted: rgb(self.theme.muted),
+            });
         }
     }
 
@@ -1059,6 +1095,9 @@ impl NativeMonitorApp {
         });
         if received || ping_changed {
             self.snapshot.add_ping(&ping);
+            // Latency Monitor targets join the PING card as sensors, so they can be
+            // graphed, alerted on, shown in the overlay and on the Web Monitor.
+            self.snapshot.add_latency_targets(&self.latency.readings());
         }
         if received {
             self.add_app_sensors();
@@ -1198,6 +1237,10 @@ impl NativeMonitorApp {
         if self.instance.show_requested() {
             self.show_window(ctx);
         }
+        if self.instance.processes_requested() {
+            self.open_page(ctx, suite::SuitePage::Processes);
+            self.show_window(ctx);
+        }
         while let Ok(event) = self.ui_events.try_recv() {
             match event {
                 UiEvent::ShowWindow => self.show_window(ctx),
@@ -1289,7 +1332,7 @@ impl NativeMonitorApp {
         self.bridge.write_system_log(
             "INFO",
             "Main",
-            "SiR System Monitor completed a normal shutdown.",
+            "SiR System Suite completed a normal shutdown.",
         );
     }
 
@@ -1711,6 +1754,7 @@ impl eframe::App for NativeMonitorApp {
         self.tasks.set_visible(self.part == suite::Part::Tasks && !self.window_hidden);
         self.tasks.tick(ctx);
         self.latency.app.tick(ctx);
+        self.handle_part_requests(ctx);
         if let Some(at) = self.trim_at {
             let now = Instant::now();
             if now >= at {
@@ -2048,10 +2092,19 @@ pub fn standalone_main() -> eframe::Result {
             }
         }
     }
+    // Started by Windows in place of Task Manager (Ctrl+Shift+Esc).
+    let task_manager_launch = has(taskmgr::TASK_MANAGER_FLAG);
     let Some(instance) = instance else {
-        platform::signal_existing_show();
+        if task_manager_launch {
+            platform::signal_existing_processes();
+        } else {
+            platform::signal_existing_show();
+        }
         return Ok(());
     };
+    if task_manager_launch {
+        suite::set_start_page(suite::SuitePage::Processes);
+    }
 
     let config_dir = platform::config_dir();
     let bridge = Arc::new(BridgeState::new(&config_dir));
@@ -2116,7 +2169,7 @@ fn run(
         run_headless(bridge, instance, watchdog, true);
         return Ok(());
     }
-    let start_hidden = bridge.start_minimized();
+    let start_hidden = bridge.start_minimized() && !suite::start_page_forced();
     let software_rendering = bridge
         .invoke("app-behavior:get", Vec::new())
         .ok()

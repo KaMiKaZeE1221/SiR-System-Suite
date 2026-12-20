@@ -32,7 +32,7 @@ use crate::platform::InstanceGuard;
 use crate::settings::{Behavior, UiSettings};
 
 const START_MINIMIZED_FLAG: &str = "--start-minimized";
-const TASK_MANAGER_FLAG: &str = "--task-manager-replacement";
+pub const TASK_MANAGER_FLAG: &str = "--task-manager-replacement";
 const QUIT_FLAG: &str = "--sir-quit";
 
 /// The elevated scheduled task starts the network engine by running the app with
@@ -103,7 +103,7 @@ pub fn standalone_main() -> eframe::Result {
     let start_minimized = starts_minimized && !behavior.minimize_to_tray;
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("SiR Task Manager")
+        .with_title("SiR System Suite")
         // A side-by-side test copy keeps its window state apart from the installed app's.
         .with_app_id(if platform::test_profile_dir().is_some() { "com.sir.pulse.native.test" } else { "com.sir.pulse.native" })
         .with_inner_size([1440.0, 900.0])
@@ -127,10 +127,10 @@ pub fn standalone_main() -> eframe::Result {
         })
     };
     let renderer = renderer_choice();
-    let mut result = eframe::run_native("SiR Task Manager", options(renderer), creator(parts.clone()));
+    let mut result = eframe::run_native("SiR System Suite", options(renderer), creator(parts.clone()));
     if result.is_err() && renderer != eframe::Renderer::Glow && parts.borrow().is_some() {
         eprintln!("Direct3D 11 renderer failed ({:?}); falling back to OpenGL", result.as_ref().err());
-        result = eframe::run_native("SiR Task Manager", options(eframe::Renderer::Glow), creator(parts));
+        result = eframe::run_native("SiR System Suite", options(eframe::Renderer::Glow), creator(parts));
     }
     result
 }

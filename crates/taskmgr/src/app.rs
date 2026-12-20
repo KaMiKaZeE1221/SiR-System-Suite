@@ -433,6 +433,7 @@ pub struct PulseApp {
     _instance: Option<Arc<InstanceGuard>>,
     /// Inside SiR System Suite: whether one of this part's pages is on screen.
     pub visible: bool,
+    look_revision: u64,
 }
 
 impl PulseApp {
@@ -577,6 +578,7 @@ impl PulseApp {
             always_on_top_applied: None,
             _instance: instance,
             visible: true,
+            look_revision: 0,
             backend,
             settings,
             behavior,
@@ -605,9 +607,9 @@ impl PulseApp {
     }
 
     fn load_behavior(&mut self) {
-        self.update_status = format!("SiR Task Manager {} is installed", self.version);
+        self.update_status = format!("SiR System Suite {} is installed", self.version);
         self.backend.spawn(move |_| Event::Behavior { replacement: backend::task_manager_status() });
-        if self.behavior.auto_check_updates {
+        if self.behavior.auto_check_updates && !bus::embedded() {
             self.backend.spawn(|_| Event::UpdateChecked { result: crate::updater::check(), manual: false });
         }
     }
@@ -1814,7 +1816,7 @@ impl PulseApp {
         if enabled {
             self.confirm(
                 Confirm::ReplaceTaskManager,
-                "Open SiR Task Manager whenever Windows would normally open Task Manager?\n\nThis changes a system-wide Windows setting and requires administrator approval. If you use the portable build, turn this option off before moving or deleting SiR Task Manager.".into(),
+                "Open SiR System Suite whenever Windows would normally open Task Manager?\n\nThis changes a system-wide Windows setting and requires administrator approval. If you use the portable build, turn this option off before moving or deleting SiR System Suite.".into(),
             );
         } else {
             self.apply_task_manager(false);
@@ -1861,7 +1863,7 @@ impl PulseApp {
         };
         let progress = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
         self.update_progress = Some(std::sync::Arc::clone(&progress));
-        self.update_status = format!("Downloading SiR Task Manager {}…", update.version);
+        self.update_status = format!("Downloading SiR System Suite {}…", update.version);
         self.backend.spawn(move |_| Event::UpdateDownloaded(crate::updater::download(&update, progress)));
     }
 
@@ -1871,7 +1873,7 @@ impl PulseApp {
             (Some(progress), Some(update)) if update.size > 0 => {
                 let done = progress.load(std::sync::atomic::Ordering::Relaxed) as f64;
                 format!(
-                    "Downloading SiR Task Manager {}… {:.0}%",
+                    "Downloading SiR System Suite {}… {:.0}%",
                     update.version,
                     (done / update.size as f64 * 100.0).min(100.0)
                 )
@@ -1905,7 +1907,7 @@ impl PulseApp {
         } else {
             self.confirm(
                 Confirm::DisableNetwork,
-                "Turn off Network Control and remove every firewall and QoS policy created by SiR Task Manager?\n\nThe WinDivert packet engine will also stop.".into(),
+                "Turn off Network Control and remove every firewall and QoS policy created by SiR System Suite?\n\nThe WinDivert packet engine will also stop.".into(),
             );
         }
     }
@@ -1926,7 +1928,7 @@ impl PulseApp {
         self.confirm_open = true;
         self.backend.spawn(move |_| {
             let accepted = rfd::MessageDialog::new()
-                .set_title("SiR Task Manager")
+                .set_title("SiR System Suite")
                 .set_description(message)
                 .set_buttons(rfd::MessageButtons::OkCancel)
                 .set_level(rfd::MessageLevel::Info)
@@ -2110,7 +2112,7 @@ impl PulseApp {
                         self.settings.network_tools_enabled = false;
                         self.settings.network_start_engine_on_launch = false;
                         self.save_settings();
-                        self.toast("Network Control disabled and SiR Task Manager policies removed", false);
+                        self.toast("Network Control disabled and SiR System Suite policies removed", false);
                     }
                     Err(error) => self.toast(error, true),
                 }
@@ -2173,7 +2175,7 @@ impl PulseApp {
                     Ok(status) => {
                         self.task_manager = status;
                         self.toast(
-                            if requested { "SiR Task Manager now replaces Windows Task Manager" } else { "Windows Task Manager restored" },
+                            if requested { "SiR System Suite now replaces Windows Task Manager" } else { "Windows Task Manager restored" },
                             false,
                         );
                     }
@@ -2185,20 +2187,20 @@ impl PulseApp {
             }
             Event::UpdateChecked { result, manual } => match result {
                 Ok(Some(update)) => {
-                    let message = format!("SiR Task Manager {} is available.", update.version);
-                    self.update_status = format!("SiR Task Manager {} · {message}", self.version);
+                    let message = format!("SiR System Suite {} is available.", update.version);
+                    self.update_status = format!("SiR System Suite {} · {message}", self.version);
                     self.toast(format!("{message} Open Settings to install it."), false);
                     self.update_info = Some(update);
                 }
                 Ok(None) => {
                     let message = "You are running the latest version.";
-                    self.update_status = format!("SiR Task Manager {} · {message}", self.version);
+                    self.update_status = format!("SiR System Suite {} · {message}", self.version);
                     if manual {
                         self.toast(message, false);
                     }
                 }
                 Err(error) => {
-                    self.update_status = format!("SiR Task Manager {} · {error}", self.version);
+                    self.update_status = format!("SiR System Suite {} · {error}", self.version);
                     if manual {
                         self.toast(error, true);
                     }
@@ -2213,7 +2215,7 @@ impl PulseApp {
                         let _ = self.ui_sender.send(UiEvent::Quit);
                     }
                     Err(error) => {
-                        self.update_status = format!("SiR Task Manager {} · {error}", self.version);
+                        self.update_status = format!("SiR System Suite {} · {error}", self.version);
                         self.toast(error, true);
                     }
                 }
@@ -2310,7 +2312,7 @@ impl PulseApp {
                 }
                 Err(error) => self.toast(
                     if error.is_empty() {
-                        "Windows denied the request. Try running SiR Task Manager as administrator.".into()
+                        "Windows denied the request. Try running SiR System Suite as administrator.".into()
                     } else {
                         error
                     },
@@ -2401,7 +2403,7 @@ impl PulseApp {
             Icon, MouseButton, TrayIconBuilder, TrayIconEvent,
             menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
         };
-        let open = MenuItem::new("Open SiR Task Manager", true, None);
+        let open = MenuItem::new("Open SiR System Suite", true, None);
         let quit = MenuItem::new("Quit", true, None);
         let menu = Menu::new();
         if menu.append(&open).is_err()
@@ -2417,7 +2419,7 @@ impl PulseApp {
         let mut builder = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(false)
-            .with_tooltip("SiR Task Manager system intelligence");
+            .with_tooltip("SiR System Suite system intelligence");
         if let Some(icon) = icon {
             builder = builder.with_icon(icon);
         }
@@ -2609,6 +2611,11 @@ impl PulseApp {
     /// Background work for one frame (events, schedule, toasts). Runs every frame,
     /// also while the suite shows another part's page.
     pub fn tick(&mut self, ctx: &egui::Context) {
+        let look = bus::look::revision();
+        if look != self.look_revision {
+            self.look_revision = look;
+            self.theme = Theme::from_settings(&self.settings);
+        }
         while let Some(event) = self.backend.try_recv() {
             self.handle_event(ctx, event);
         }

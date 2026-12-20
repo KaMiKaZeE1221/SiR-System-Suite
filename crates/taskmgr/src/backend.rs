@@ -829,7 +829,7 @@ pub fn set_scheduling(shared: &Arc<Shared>, update: SchedulingUpdate) -> Result<
     let detail = get_scheduling(shared, pid, true)?;
     if (update.persistent_affinity || update.persistent_priority) && detail.path.is_empty() {
         return Err(
-            "Windows did not expose this executable path, so SiR Task Manager cannot save persistent scheduling rules for it."
+            "Windows did not expose this executable path, so SiR System Suite cannot save persistent scheduling rules for it."
                 .into(),
         );
     }
@@ -937,7 +937,7 @@ pub fn choose_icon(shared: &Shared, pid: u32) -> Result<IconChoice, String> {
     let detail = process_details(shared, pid)?;
     if detail.path.is_empty() {
         return Err(
-            "Windows did not expose this executable path, so SiR Task Manager cannot save a custom icon for it.".into(),
+            "Windows did not expose this executable path, so SiR System Suite cannot save a custom icon for it.".into(),
         );
     }
     let Some(source) = rfd::FileDialog::new()
@@ -949,7 +949,7 @@ pub fn choose_icon(shared: &Shared, pid: u32) -> Result<IconChoice, String> {
         return Ok(IconChoice::Canceled);
     };
     let source = source.to_string_lossy().into_owned();
-    let image = IconStore::icon_from_file(&source).ok_or("SiR Task Manager could not extract an icon from that file.")?;
+    let image = IconStore::icon_from_file(&source).ok_or("SiR System Suite could not extract an icon from that file.")?;
     let icon = shared.icons.store_override(&detail.path, &source, image)?;
     Ok(IconChoice::Chosen { target_path: detail.path, icon })
 }
@@ -966,7 +966,7 @@ pub fn reset_icon(shared: &Shared, pid: u32) -> Result<String, String> {
 pub fn end_process(pid: u32, tree: bool) -> Result<(), String> {
     let pid = safe_pid(pid)?;
     if pid == platform::current_pid() {
-        return Err("SiR Task Manager cannot end itself from this view.".into());
+        return Err("SiR System Suite cannot end itself from this view.".into());
     }
     let mut command = platform::hidden_command("taskkill.exe");
     command.args(["/PID", &pid.to_string(), "/F"]);
@@ -995,7 +995,7 @@ pub fn open_location(pid: u32) -> Result<(), String> {
     ));
     let path = result.as_ref().map(|value| text(value, "path")).unwrap_or_default();
     if path.is_empty() {
-        return Err("Windows did not expose this process path. Try running SiR Task Manager as administrator.".into());
+        return Err("Windows did not expose this process path. Try running SiR System Suite as administrator.".into());
     }
     platform::show_item_in_folder(&path);
     Ok(())
@@ -1133,12 +1133,12 @@ pub fn task_manager_status() -> TaskManagerReplacement {
     let message = if conflict {
         "Another Task Manager debugger or replacement is already configured."
     } else if !available {
-        "Install or run a packaged SiR Task Manager build to use this option."
+        "Install or run a packaged SiR System Suite build to use this option."
     } else if enabled {
         if debugger == pulse_task_manager_command() {
-            "SiR Task Manager currently replaces Windows Task Manager."
+            "SiR System Suite currently replaces Windows Task Manager."
         } else {
-            "A different SiR Task Manager installation currently replaces Windows Task Manager."
+            "A different SiR System Suite installation currently replaces Windows Task Manager."
         }
     } else {
         "Windows Task Manager is currently the default."
@@ -1148,7 +1148,7 @@ pub fn task_manager_status() -> TaskManagerReplacement {
 
 pub fn set_task_manager_replacement(shared: &Shared, enabled: bool) -> Result<TaskManagerReplacement, String> {
     if !platform::is_packaged() {
-        return Err("Task Manager replacement is only available in a packaged SiR Task Manager build.".into());
+        return Err("Task Manager replacement is only available in a packaged SiR System Suite build.".into());
     }
     let status = task_manager_status();
     if enabled && status.conflict {

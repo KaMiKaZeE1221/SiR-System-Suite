@@ -102,12 +102,19 @@ impl App {
 
     pub(super) fn settings_view(&mut self, ui: &mut Ui, c: Rect) -> f32 {
         let ctx = ui.ctx().clone();
+        if bus::embedded() && matches!(self.pane, Pane::Window | Pane::About) {
+            self.pane = Pane::Monitoring;
+        }
         let mut y = c.top()
             + self.view_head(
                 ui,
                 c,
                 "Settings",
-                "Probing, alerts, appearance, window behaviour and remote access — grouped so the important things stay easy to find.",
+                if bus::embedded() {
+                    "Probing, alerts, appearance and remote access for the latency pages."
+                } else {
+                    "Probing, alerts, appearance, window behaviour and remote access — grouped so the important things stay easy to find."
+                },
                 0.0,
                 760.0,
             );
@@ -156,6 +163,11 @@ impl App {
             (Pane::Web, Icon::TabWeb, "Web access"),
             (Pane::About, Icon::TabAbout, "About"),
         ];
+        // Inside the suite, window, start-up and update options live in the suite's settings.
+        let tabs: Vec<_> = tabs
+            .into_iter()
+            .filter(|(pane, _, _)| !bus::embedded() || !matches!(pane, Pane::Window | Pane::About))
+            .collect();
         let font = f(Face::Text, W::S600, 12.0);
         let mut x = bar.left() + 6.0;
         let top = bar.top() + 6.0;
@@ -404,6 +416,20 @@ impl App {
                     let s = app.s.clone();
                     let p = app.kit.pal.clone();
                     let mut y = top + app.pane_head(ui, x0, x1, top, "Theme", "Dark, light or custom");
+                    if bus::embedded() {
+                        let font = f(Face::Text, W::M500, 12.0);
+                        y += app.note(
+                            ui,
+                            x0,
+                            x1,
+                            y,
+                            "Inside SiR System Suite these pages use the suite's theme and colours. Change them in Settings > Monitor > Appearance.",
+                            &font,
+                            p.dim,
+                            1.45,
+                        );
+                        return y - top;
+                    }
                     let labels = ["Dark", "Light"];
                     let w = app.kit.seg_width(ui, &labels, false);
                     let (r, h) = app.srow(ui, x0, x1, y, "Theme", "Follow your mood, not just the OS.", p.dim, Vec2::new(w, 34.0));
@@ -474,11 +500,13 @@ impl App {
                 app.panel_box(ui, r, &[], (18.0, 20.0), |app, ui, x0, x1, top| {
                     let s = app.s.clone();
                     let mut y = top + app.pane_head(ui, x0, x1, top, "Layout", "Content density");
-                    let (clicked, h) = app.switch_row(ui, x0, x1, y, "set-collapsed", "Collapse sidebar", "Turn the navigation into a slim icon rail and give the content more room.", s.sidebar_collapsed);
-                    if clicked {
-                        app.set_sidebar_collapsed(!s.sidebar_collapsed);
+                    if !bus::embedded() {
+                        let (clicked, h) = app.switch_row(ui, x0, x1, y, "set-collapsed", "Collapse sidebar", "Turn the navigation into a slim icon rail and give the content more room.", s.sidebar_collapsed);
+                        if clicked {
+                            app.set_sidebar_collapsed(!s.sidebar_collapsed);
+                        }
+                        y += h;
                     }
-                    y += h;
                     let (clicked, h) = app.switch_row(ui, x0, x1, y, "set-tiles", "Summary cards", "Show the four overview tiles (WAN latency, loss, jitter, targets online).", s.show_tiles);
                     if clicked {
                         app.push(json!({ "showTiles": !s.show_tiles }));
@@ -505,7 +533,7 @@ impl App {
                     let s = app.s.clone();
                     let mut y = top + app.pane_head(ui, x0, x1, top, "Window behaviour", "Startup and visibility");
                     let rows = [
-                        ("set-login", "Launch at Windows startup", "Start SiR Latency Monitor automatically when you sign in.", s.launch_at_login, "launchAtLogin"),
+                        ("set-login", "Launch at Windows startup", "Start SiR System Suite automatically when you sign in.", s.launch_at_login, "launchAtLogin"),
                         ("set-startmin", "Start minimized", "Open quietly without stealing focus when the app launches.", s.start_minimized, "startMinimized"),
                         ("set-tray", "Minimize to tray", "Keep the app running in the notification area when minimized.", s.minimize_to_tray, "minimizeToTray"),
                         ("set-ontop", "Always on top", "Keep the window above other apps while you monitor.", s.always_on_top, "alwaysOnTop"),
@@ -617,7 +645,7 @@ impl App {
             if app.kit.switch(ui, sw, Id::new("web-enabled"), enabled) {
                 if !enabled && wan {
                     app.ask(
-                        "Expose SiR Latency Monitor to the wider network?",
+                        "Expose SiR System Suite to the wider network?",
                         "WAN scope lets devices outside your local network reach the dashboard if your firewall or router allows it. Keep the access link private.".into(),
                         "Enable WAN access",
                         true,
@@ -660,7 +688,7 @@ impl App {
                         if i != current {
                             if i == 1 {
                                 app.ask(
-                                    "Expose SiR Latency Monitor to the wider network?",
+                                    "Expose SiR System Suite to the wider network?",
                                     "WAN scope lets devices outside your local network reach the dashboard if your firewall or router allows it. Keep the access link private.".into(),
                                     "Use WAN scope",
                                     true,
@@ -851,7 +879,7 @@ impl App {
             |app, ui, r| {
                 app.panel_box(ui, r, &[], (18.0, 20.0), |app, ui, x0, x1, top| {
                     let p = app.kit.pal.clone();
-                    let mut y = top + app.pane_head(ui, x0, x1, top, "About SiR Latency Monitor", "");
+                    let mut y = top + app.pane_head(ui, x0, x1, top, "About SiR System Suite", "");
                     y += 2.0;
                     let mark = Rect::from_min_size(Pos2::new(x0, y), Vec2::splat(38.0));
                     app.brand_mark(ui, mark, 12.0, 28.0);
@@ -881,7 +909,7 @@ impl App {
                         x0,
                         x1,
                         y,
-                        "SiR Latency Monitor runs entirely on this computer. Probing, history, alerts and logging never depend on a cloud service.",
+                        "SiR System Suite runs entirely on this computer. Probing, history, alerts and logging never depend on a cloud service.",
                         &f(Face::Text, W::R400, 11.5),
                         muted,
                         1.6,

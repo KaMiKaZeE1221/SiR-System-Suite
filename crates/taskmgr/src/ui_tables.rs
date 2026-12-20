@@ -346,8 +346,8 @@ impl PulseApp {
         let text_width = clear.left() - 15.0 - text_left;
         let block = 12.0 * 1.33 + 3.0 + 9.0 * 1.33;
         let top = banner.center().y - block / 2.0;
-        w::text(&painter, Pos2::new(text_left, top), Align2::LEFT_TOP, "Resource history that starts with SiR Task Manager", font(12.0, 700), theme.text, text_width);
-        w::text(&painter, Pos2::new(text_left, top + 12.0 * 1.33 + 3.0), Align2::LEFT_TOP, "SiR Task Manager tracks cumulative CPU, memory, network, disk, and GPU activity for applications while it is open.", font(9.0, 400), theme.muted, text_width);
+        w::text(&painter, Pos2::new(text_left, top), Align2::LEFT_TOP, "Resource history that starts with SiR System Suite", font(12.0, 700), theme.text, text_width);
+        w::text(&painter, Pos2::new(text_left, top + 12.0 * 1.33 + 3.0), Align2::LEFT_TOP, "SiR System Suite tracks cumulative CPU, memory, network, disk, and GPU activity for applications while it is open.", font(9.0, 400), theme.muted, text_width);
         if !self.narrow() {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(clear));
             if w::button(&mut child, &theme, clear_label, Kind::Secondary, true).clicked() {

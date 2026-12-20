@@ -264,9 +264,9 @@ impl PulseApp {
         if status.conflict || !status.available {
             status.message.clone()
         } else if status.enabled {
-            "Ctrl+Shift+Esc and Windows Task Manager launch actions now open SiR Task Manager.".into()
+            "Ctrl+Shift+Esc and Windows Task Manager launch actions now open SiR System Suite.".into()
         } else {
-            "Use SiR Task Manager for Task Manager shortcuts and launch actions. Administrator approval is required.".into()
+            "Use SiR System Suite for Task Manager shortcuts and launch actions. Administrator approval is required.".into()
         }
     }
 
@@ -281,10 +281,10 @@ impl PulseApp {
         };
         let select = |key, options: Vec<(String, String)>, current: &str| Control::Select { key, options, current: current.to_owned(), enabled: true };
         let switch = |key, on| Control::Switch { key, on, enabled: true };
-        vec![
+        let mut cards = vec![
             Card {
                 title: "Appearance",
-                description: "Choose how SiR Task Manager looks on this PC.",
+                description: "Choose how SiR System Suite looks on this PC.",
                 rows: vec![
                     Row { title: "App theme", description: "Switch between a dark or light workspace".into(), control: Control::Theme },
                     Row { title: "Background colour", description: "Choose a preset or enter any six-digit hex colour".into(), control: Control::Colour { background: true } },
@@ -299,7 +299,7 @@ impl PulseApp {
             },
             Card {
                 title: "Behaviour",
-                description: "Control how SiR Task Manager refreshes and stays available.",
+                description: "Control how SiR System Suite refreshes and stays available.",
                 rows: vec![
                     Row {
                         title: "Update speed",
@@ -310,19 +310,19 @@ impl PulseApp {
                             &self.interval.to_string(),
                         ),
                     },
-                    Row { title: "Always on top", description: "Keep SiR Task Manager above your other windows".into(), control: switch("alwaysOnTop", s.always_on_top) },
+                    Row { title: "Always on top", description: "Keep SiR System Suite above your other windows".into(), control: switch("alwaysOnTop", s.always_on_top) },
                     Row { title: "Confirm before ending tasks", description: "Prevents accidental process termination".into(), control: switch("confirmEnd", s.confirm_end) },
-                    Row { title: "Pause while hidden", description: "Stops hardware polling while SiR Task Manager is minimized or in the tray".into(), control: switch("pauseWhenHidden", s.pause_when_hidden) },
-                    Row { title: "Minimize to tray", description: "Keep SiR Task Manager running quietly in the notification area".into(), control: switch("minimizeToTray", b.minimize_to_tray) },
+                    Row { title: "Pause while hidden", description: "Stops hardware polling while SiR System Suite is minimized or in the tray".into(), control: switch("pauseWhenHidden", s.pause_when_hidden) },
+                    Row { title: "Minimize to tray", description: "Keep SiR System Suite running quietly in the notification area".into(), control: switch("minimizeToTray", b.minimize_to_tray) },
                 ],
                 footnote: None,
             },
             Card {
                 title: "Windows & startup",
-                description: "Choose when and how SiR Task Manager starts.",
+                description: "Choose when and how SiR System Suite starts.",
                 rows: vec![
-                    Row { title: "Start with Windows", description: "Launch SiR Task Manager after you sign in".into(), control: switch("startWithWindows", b.start_with_windows) },
-                    Row { title: "Start minimized", description: "Open SiR Task Manager quietly when Windows starts".into(), control: switch("startMinimized", b.start_minimized) },
+                    Row { title: "Start with Windows", description: "Launch SiR System Suite after you sign in".into(), control: switch("startWithWindows", b.start_with_windows) },
+                    Row { title: "Start minimized", description: "Open SiR System Suite quietly when Windows starts".into(), control: switch("startMinimized", b.start_minimized) },
                     Row {
                         title: "Replace Windows Task Manager",
                         description: self.task_manager_text(),
@@ -332,7 +332,7 @@ impl PulseApp {
                             enabled: self.task_manager_busy.is_none() && !tm.conflict && (tm.available || tm.enabled),
                         },
                     },
-                    Row { title: "Automatically check for updates", description: "Check for new SiR Task Manager versions when the app starts".into(), control: switch("autoCheckUpdates", b.auto_check_updates) },
+                    Row { title: "Automatically check for updates", description: "Check for new SiR System Suite versions when the app starts".into(), control: switch("autoCheckUpdates", b.auto_check_updates) },
                     Row { title: "Updates", description: self.update_status_text(), control: Control::Button { key: "checkUpdates", label: self.update_button_label(), primary: self.update_info.is_some() && self.update_progress.is_none() } },
                 ],
                 footnote: None,
@@ -348,8 +348,8 @@ impl PulseApp {
                     },
                     Row { title: "WinDivert packet engine", description: self.driver_status_label(), control: Control::Button { key: "manageNetworkDriver", label: "Packet engine", primary: false } },
                     Row {
-                        title: "Start packet engine with SiR Task Manager",
-                        description: "Start WinDivert when SiR Task Manager opens; administrator approval may be required".into(),
+                        title: "Start packet engine with SiR System Suite",
+                        description: "Start WinDivert when SiR System Suite opens; administrator approval may be required".into(),
                         control: Control::Switch { key: "networkStartEngineOnLaunch", on: s.network_start_engine_on_launch, enabled: s.network_tools_enabled },
                     },
                     Row {
@@ -375,7 +375,26 @@ impl PulseApp {
                     "Bandwidth-only policy changes are sent directly to the running packet engine without another administrator prompt. Firewall blocking or Windows QoS changes still require Windows approval.",
                 ),
             },
-        ]
+        ];
+        if bus::embedded() {
+            // Inside SiR System Suite the window, tray, start-up, update and theme
+            // options are the suite's (Settings > Monitor), so they are not repeated here.
+            const SUITE_KEYS: [&str; 6] = ["collapseSidebar", "alwaysOnTop", "minimizeToTray", "startWithWindows", "startMinimized", "autoCheckUpdates"];
+            for card in &mut cards {
+                card.rows.retain(|row| match &row.control {
+                    Control::Switch { key, .. } => !SUITE_KEYS.contains(key),
+                    Control::Button { key, .. } => *key != "checkUpdates",
+                    Control::Theme | Control::Colour { .. } => false,
+                    _ => true,
+                });
+                if card.title == "Windows & startup" {
+                    card.title = "Windows Task Manager";
+                    card.description = "Open SiR System Suite in place of Windows Task Manager.";
+                }
+            }
+            cards.retain(|card| !card.rows.is_empty());
+        }
+        cards
     }
 
     /// Width the control of a row takes on the right.
@@ -442,7 +461,7 @@ impl PulseApp {
         for chunk in heights.chunks(columns) {
             row_heights.push(chunk.iter().copied().fold(0.0, f32::max));
         }
-        let about_height = 20.0 * 2.0 + (13.0_f32 * 1.25 + 4.0 + 9.0 * 1.25).max(44.0);
+        let about_height = if bus::embedded() { 0.0 } else { 20.0 * 2.0 + (13.0_f32 * 1.25 + 4.0 + 9.0 * 1.25).max(44.0) };
         let total: f32 = row_heights.iter().sum::<f32>() + 13.0 * row_heights.len() as f32 + about_height;
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, total), Sense::hover());
         let mut actions = Vec::new();
@@ -453,6 +472,11 @@ impl PulseApp {
                 self.settings_card(ui, &theme, card_rect, card, &mut actions);
             }
             y += row_heights[row_index] + 13.0;
+        }
+        if bus::embedded() {
+            // Version and updates are shown once, for the whole suite.
+            self.apply_settings_actions(actions);
+            return;
         }
         // About card.
         let about = Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(width, about_height));
@@ -467,7 +491,7 @@ impl PulseApp {
         let left = mark.right() + 14.0;
         let text_width = about.right() - 20.0 - pill_width - 14.0 - left;
         let top = about.center().y - (13.0 * 1.25 + 4.0 + 9.0 * 1.25) / 2.0;
-        let title = w::text(&painter, Pos2::new(left, top), Align2::LEFT_TOP, "SiR Task Manager ", font(13.0, 700), theme.text, text_width);
+        let title = w::text(&painter, Pos2::new(left, top), Align2::LEFT_TOP, "SiR System Suite ", font(13.0, 700), theme.text, text_width);
         let version = format!("Version {}", self.version);
         w::pill(&painter, Pos2::new(title.right(), title.center().y), &version, font(8.0, 400), theme.surface3, theme.muted, Vec2::new(6.0, 3.0), text_width);
         w::text(&painter, Pos2::new(left, top + 13.0 * 1.25 + 4.0), Align2::LEFT_TOP, "A focused Windows system monitor built for clarity, speed, and control.", font(9.0, 400), theme.muted, text_width);
@@ -727,7 +751,7 @@ impl PulseApp {
                         } else {
                             self.settings.network_start_engine_on_launch = on;
                             self.save_settings();
-                            self.toast(if on { "Packet engine will start when SiR Task Manager opens" } else { "Automatic packet-engine startup disabled" }, false);
+                            self.toast(if on { "Packet engine will start when SiR System Suite opens" } else { "Automatic packet-engine startup disabled" }, false);
                         }
                     }
                     _ => {}

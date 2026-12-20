@@ -209,6 +209,13 @@ impl Pal {
     }
 
     pub fn from_settings(s: &Settings) -> Pal {
+        if let Some(look) = bus::look::get() {
+            // Inside SiR System Suite: the suite's theme, with this part's status colours.
+            let a = &s.appearance;
+            let hex = bus::look::Look::hex;
+            let (accent, bg, surface, text, muted) = (hex(look.accent), hex(look.bg), hex(look.surface), hex(look.text), hex(look.muted));
+            return Pal::custom(!look.dark, [&accent, &bg, &surface, &text, &muted, &a.good, &a.warn, &a.bad]);
+        }
         let light = s.theme == "light";
         if crate::palette::custom_active(s) {
             let a = &s.appearance;

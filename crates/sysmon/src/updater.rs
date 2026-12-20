@@ -17,8 +17,10 @@ use sha2::{Digest, Sha512};
 
 use crate::web_view::base64;
 
-pub const REPOSITORY: &str = "KaMiKaZeE1221/SiR-System-Monitor";
-const USER_AGENT: &str = concat!("SiR-System-Monitor/", env!("CARGO_PKG_VERSION"));
+/// GitHub repository the suite updates from. Empty until SiR System Suite has one:
+/// the check then reports that there is no update channel yet, and nothing is downloaded.
+pub const REPOSITORY: &str = "";
+const USER_AGENT: &str = concat!("SiR-System-Suite/", env!("CARGO_PKG_VERSION"));
 
 /// The fields of electron-builder's `latest.yml` the updater needs.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -77,6 +79,9 @@ fn release_url(path: &str) -> String {
 
 /// Checks the newest GitHub release. Returns the same shape the settings page shows.
 pub fn check() -> Result<Value, String> {
+    if REPOSITORY.is_empty() {
+        return Err("SiR System Suite has no update channel yet. New versions are installed with the installer.".into());
+    }
     let current = env!("CARGO_PKG_VERSION");
     let release_page = format!("https://github.com/{REPOSITORY}/releases/latest");
     let response = ureq::get(&release_url("latest.yml"))
@@ -126,7 +131,7 @@ pub fn download(status: &Value, progress: Arc<AtomicU64>) -> Result<PathBuf, Str
     if name.is_empty() || name.contains(['/', '\\', ':']) || !name.to_ascii_lowercase().ends_with(".exe") {
         return Err("The release names an invalid installer file.".into());
     }
-    let directory = std::env::temp_dir().join("SiR-System-Monitor-Update");
+    let directory = std::env::temp_dir().join("SiR-System-Suite-Update");
     std::fs::create_dir_all(&directory).map_err(|error| format!("Couldn't create the download folder: {error}"))?;
     let target = directory.join(name);
     let partial = directory.join(format!("{name}.part"));

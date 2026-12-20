@@ -165,7 +165,7 @@ fn system_report() -> String {
         .unwrap_or_else(|_| "Unavailable".to_string());
     let processors = std::thread::available_parallelism().map_or(0, |count| count.get());
     [
-        "SiR System Monitor - Rust System & App Diagnostic Report".to_string(),
+        "SiR System Suite - Rust System & App Diagnostic Report".to_string(),
         format!("Generated: {:?}", std::time::SystemTime::now()),
         String::new(),
         "[Application]".to_string(),

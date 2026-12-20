@@ -3296,7 +3296,7 @@ impl NativeMonitorApp {
         let bundled = self.hardware_access["bundledVersion"].as_str().unwrap_or("").to_owned();
         let rows: [(&str, String, String); 4] = [
             (
-                "SiR System Monitor",
+                "SiR System Suite",
                 env!("CARGO_PKG_VERSION").to_owned(),
                 "This app".to_owned(),
             ),

@@ -6,6 +6,8 @@ pub const WINDOW_TITLE: &str = "SiR System Suite";
 const INSTANCE_MUTEX: &str = "Local\\SiR.SystemSuite.Instance";
 const QUIT_EVENT: &str = "Local\\SiR.SystemSuite.Quit";
 const SHOW_EVENT: &str = "Local\\SiR.SystemSuite.Show";
+/// Set by a launch in place of Windows Task Manager: the running suite opens Processes.
+const PROCESSES_EVENT: &str = "Local\\SiR.SystemSuite.Processes";
 
 /// `%APPDATA%\SiR System Suite`: the whole suite's settings live here.
 pub fn suite_dir() -> PathBuf {
@@ -745,6 +747,7 @@ mod imp {
         mutex: HANDLE,
         quit: HANDLE,
         show: HANDLE,
+        processes: HANDLE,
     }
 
     // The handles are kernel objects that may be waited on from any thread.
@@ -765,7 +768,8 @@ mod imp {
                 }
                 let quit = CreateEventW(std::ptr::null(), 1, 0, wide(QUIT_EVENT).as_ptr());
                 let show = CreateEventW(std::ptr::null(), 0, 0, wide(SHOW_EVENT).as_ptr());
-                Some(Self { mutex, quit, show })
+                let processes = CreateEventW(std::ptr::null(), 0, 0, wide(PROCESSES_EVENT).as_ptr());
+                Some(Self { mutex, quit, show, processes })
             }
         }
 
@@ -776,12 +780,16 @@ mod imp {
         pub fn show_requested(&self) -> bool {
             !self.show.is_null() && unsafe { WaitForSingleObject(self.show, 0) } == WAIT_OBJECT_0
         }
+
+        pub fn processes_requested(&self) -> bool {
+            !self.processes.is_null() && unsafe { WaitForSingleObject(self.processes, 0) } == WAIT_OBJECT_0
+        }
     }
 
     impl Drop for InstanceGuard {
         fn drop(&mut self) {
             unsafe {
-                for handle in [self.show, self.quit, self.mutex] {
+                for handle in [self.processes, self.show, self.quit, self.mutex] {
                     if !handle.is_null() {
                         CloseHandle(handle);
                     }
@@ -809,6 +817,10 @@ mod imp {
     pub fn signal_existing_quit() -> bool {
         signal(QUIT_EVENT)
     }
+
+    pub fn signal_existing_processes() -> bool {
+        signal(PROCESSES_EVENT)
+    }
 }
 
 #[cfg(not(windows))]
@@ -824,6 +836,12 @@ mod imp {
         pub fn show_requested(&self) -> bool {
             false
         }
+        pub fn processes_requested(&self) -> bool {
+            false
+        }
+    }
+    pub fn signal_existing_processes() -> bool {
+        false
     }
     pub fn signal_existing_show() -> bool {
         false
@@ -833,7 +851,7 @@ mod imp {
     }
 }
 
-pub use imp::{InstanceGuard, signal_existing_quit, signal_existing_show};
+pub use imp::{InstanceGuard, signal_existing_processes, signal_existing_quit, signal_existing_show};
 
 /// Resource use of SiR itself: this process plus every process it started
 /// (sensor host, PresentMon, watchdog). Feeds the APP card.

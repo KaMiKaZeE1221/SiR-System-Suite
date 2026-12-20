@@ -75,8 +75,11 @@ pub fn brighten(color: Color32, factor: f32) -> Color32 {
 
 impl Theme {
     pub fn from_settings(settings: &UiSettings) -> Self {
-        let dark = settings.theme != "light";
-        let background = hex(&settings.background_color);
+        // Inside SiR System Suite the theme, background and accent follow the suite.
+        let look = bus::look::get();
+        let dark = look.map_or(settings.theme != "light", |look| look.dark);
+        let background = look.map_or_else(|| hex(&settings.background_color), |look| Color32::from_rgb(look.bg[0], look.bg[1], look.bg[2]));
+        let accent = look.map_or_else(|| hex(&settings.accent), |look| Color32::from_rgb(look.accent[0], look.accent[1], look.accent[2]));
         let size = |value: &str| value.parse::<f32>().unwrap_or(12.0);
         let mut theme = if dark {
             let vivid = background.r().max(background.g()).max(background.b()) >= 48;
@@ -84,7 +87,7 @@ impl Theme {
             let white = Color32::WHITE;
             Self {
                 dark,
-                accent: hex(&settings.accent),
+                accent,
                 bg: background,
                 sidebar: if vivid { mix(background, black, 0.78) } else { mix(background, black, 0.16) },
                 surface: if vivid { mix(background, black, 0.68) } else { mix(background, white, 0.035) },
@@ -106,7 +109,7 @@ impl Theme {
             let ink = Color32::from_rgb(18, 32, 43);
             Self {
                 dark,
-                accent: hex(&settings.accent),
+                accent,
                 bg: background,
                 sidebar: mix(background, white, 0.86),
                 surface: mix(background, white, 0.93),

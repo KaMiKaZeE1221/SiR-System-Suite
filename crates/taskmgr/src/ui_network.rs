@@ -479,7 +479,18 @@ impl PulseApp {
                     } else {
                         let painted = w::text(&painter, Pos2::new(cell.left() + 10.0, cell.center().y), Align2::LEFT_CENTER, value, cell_font.clone(), theme.text, cell_width - 20.0);
                         if column <= 2 {
-                            ui.interact(painted, Id::unique(("pulse-endpoint", *connection_index, column)), Sense::hover()).on_hover_text(value);
+                            let response = ui.interact(painted, Id::unique(("pulse-endpoint", *connection_index, column)), Sense::click()).on_hover_text(value);
+                            // Inside the suite a remote endpoint can be handed to the Latency Monitor.
+                            let host = connection.remote_address.as_str();
+                            if column == 2 && bus::embedded() && is_public_host(host) {
+                                response.context_menu(|ui| {
+                                    if ui.button(format!("Monitor latency to {host}")).clicked() {
+                                        let label = if group.name.is_empty() { host.to_owned() } else { friendly_name(&group.name) };
+                                        bus::requests::send(bus::requests::Request::MonitorLatency { label, address: host.to_owned() });
+                                        ui.close();
+                                    }
+                                });
+                            }
                         }
                     }
                     x += cell_width;
@@ -502,5 +513,14 @@ impl PulseApp {
                 }
             }
         });
+    }
+}
+
+/// A remote address worth measuring latency to: not loopback, unspecified, private or multicast.
+fn is_public_host(host: &str) -> bool {
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => !(ip.is_loopback() || ip.is_unspecified() || ip.is_private() || ip.is_link_local() || ip.is_broadcast() || ip.is_multicast()),
+        Ok(std::net::IpAddr::V6(ip)) => !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast()),
+        Err(_) => false,
     }
 }

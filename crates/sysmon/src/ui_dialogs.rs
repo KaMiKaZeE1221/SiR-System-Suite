@@ -300,7 +300,7 @@ impl NativeMonitorApp {
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(
-                                        "SiR System Monitor will also enable Launch app as administrator under Startup & Tray, then close and restart with administrator privileges. Windows will show a User Account Control prompt now and on future launches.",
+                                        "SiR System Suite will also enable Launch app as administrator under Startup & Tray, then close and restart with administrator privileges. Windows will show a User Account Control prompt now and on future launches.",
                                     )
                                     .font(Theme::fixed_semibold(14.0))
                                     .color(theme.text),

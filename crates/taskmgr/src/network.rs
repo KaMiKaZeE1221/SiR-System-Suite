@@ -70,9 +70,9 @@ pub fn policy_id(path: &str) -> String {
 
 fn policy_names(id: &str) -> (String, String, String) {
     (
-        format!("PulseNet-{id}"),
-        format!("PulseNet-{id}-Upload"),
-        format!("PulseNet-{id}-Priority"),
+        format!("SuiteNet-{id}"),
+        format!("SuiteNet-{id}-Upload"),
+        format!("SuiteNet-{id}-Priority"),
     )
 }
 
@@ -489,7 +489,7 @@ pub fn driver_status(shared: &Shared) -> DriverStatus {
 pub fn install_driver(shared: &Shared) -> Result<DriverStatus, String> {
     let status = driver_status(shared);
     if !status.package_present {
-        return Err("This SiR Task Manager build does not contain the WinDivert packet engine.".into());
+        return Err("This SiR System Suite build does not contain the WinDivert packet engine.".into());
     }
     if !status.package_ready {
         return Err(format!(
@@ -763,7 +763,7 @@ fn policy_rule_commands(policy: &NetworkPolicy) -> Vec<String> {
     };
     let mut commands = vec![
         format!(
-            "Get-NetFirewallRule -Group 'Pulse Network Control' -ErrorAction SilentlyContinue | Where-Object DisplayName -Like {} | Remove-NetFirewallRule -ErrorAction SilentlyContinue",
+            "Get-NetFirewallRule -Group 'SiR Suite Network Control' -ErrorAction SilentlyContinue | Where-Object DisplayName -Like {} | Remove-NetFirewallRule -ErrorAction SilentlyContinue",
             ps_quote(&format!("{firewall}-*"))
         ),
         format!("Remove-NetQosPolicy -Name {} -Confirm:$false -ErrorAction SilentlyContinue", ps_quote(&upload)),
@@ -772,7 +772,7 @@ fn policy_rule_commands(policy: &NetworkPolicy) -> Vec<String> {
     if let Some(address) = address {
         for direction in ["Outbound", "Inbound"] {
             commands.push(format!(
-                "New-NetFirewallRule -DisplayName {} -Group 'Pulse Network Control' -Direction {direction} -Action Block -Program {} -RemoteAddress {} -Profile Any -ErrorAction Stop | Out-Null",
+                "New-NetFirewallRule -DisplayName {} -Group 'SiR Suite Network Control' -Direction {direction} -Action Block -Program {} -RemoteAddress {} -Profile Any -ErrorAction Stop | Out-Null",
                 ps_quote(&format!("{firewall}-{direction}")),
                 ps_quote(&policy.path),
                 ps_quote(address)
@@ -885,9 +885,9 @@ pub fn clear_policies(shared: &Shared) -> Result<(), String> {
     if !policies.is_empty() || driver.running || driver.installed {
         let script = format!(
             r#"
-      Get-NetFirewallRule -Group 'Pulse Network Control' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-      Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object Name -Like 'PulseNet-*-Upload' | Remove-NetQosPolicy -Confirm:$false -ErrorAction SilentlyContinue
-      Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object Name -Like 'PulseNet-*-Priority' | Remove-NetQosPolicy -Confirm:$false -ErrorAction SilentlyContinue
+      Get-NetFirewallRule -Group 'SiR Suite Network Control' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+      Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object Name -Like 'SuiteNet-*-Upload' | Remove-NetQosPolicy -Confirm:$false -ErrorAction SilentlyContinue
+      Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object Name -Like 'SuiteNet-*-Priority' | Remove-NetQosPolicy -Confirm:$false -ErrorAction SilentlyContinue
       {}
     "#,
             engine_unload_command()

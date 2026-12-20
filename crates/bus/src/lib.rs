@@ -5,6 +5,8 @@
 //! "the app" (fonts, the tray, the window) is owned here or by the suite shell.
 
 pub mod fonts;
+pub mod look;
+pub mod requests;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

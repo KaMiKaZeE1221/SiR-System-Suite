@@ -146,10 +146,14 @@ impl SuiteState {
     }
 
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::path())
+        let mut state: Self = std::fs::read_to_string(Self::path())
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(page) = START_PAGE.get() {
+            state.page = *page;
+        }
+        state
     }
 
     pub fn save(&self) {
@@ -161,6 +165,18 @@ impl SuiteState {
             let _ = std::fs::write(path, text);
         }
     }
+}
+
+static START_PAGE: std::sync::OnceLock<SuitePage> = std::sync::OnceLock::new();
+
+/// Opens this page at start-up instead of the last one, and shows the window
+/// even when the suite is set to start minimized.
+pub(crate) fn set_start_page(page: SuitePage) {
+    let _ = START_PAGE.set(page);
+}
+
+pub(crate) fn start_page_forced() -> bool {
+    START_PAGE.get().is_some()
 }
 
 /// The parts' settings folders inside the suite folder.
@@ -488,5 +504,24 @@ impl NativeMonitorApp {
 
     pub(crate) fn nav_width(&self) -> f32 {
         if self.suite_state.nav_collapsed { 60.0 } else { 212.0 }
+    }
+}
+
+impl NativeMonitorApp {
+    /// Acts on what the Task Manager and Latency parts asked of the suite this frame.
+    pub(crate) fn handle_part_requests(&mut self, ctx: &egui::Context) {
+        for request in bus::requests::take() {
+            match request {
+                bus::requests::Request::OpenDashboard => self.open_page(ctx, SuitePage::Dashboard),
+                bus::requests::Request::OpenProcesses => self.open_page(ctx, SuitePage::Processes),
+                bus::requests::Request::MonitorLatency { label, address } => match self.latency.add_target(&label, &address) {
+                    Ok(()) => {
+                        self.open_page(ctx, SuitePage::Targets);
+                        self.notify(format!("Now measuring latency to {label} ({address})."));
+                    }
+                    Err(error) => self.notify_error(error),
+                },
+            }
+        }
     }
 }

@@ -501,12 +501,12 @@ impl PulseApp {
             let half = (width - 9.0) / 2.0;
             let has_path = !state.target.path.is_empty();
             let priority_hint = if has_path {
-                "Reapply this priority when SiR Task Manager sees this executable again."
+                "Reapply this priority when SiR System Suite sees this executable again."
             } else {
                 "Persistent priority is unavailable because Windows did not expose the executable path."
             };
             let affinity_hint = if has_path {
-                "Reapply these processors when SiR Task Manager sees this executable again."
+                "Reapply these processors when SiR System Suite sees this executable again."
             } else {
                 "Persistent affinity is unavailable because Windows did not expose the executable path."
             };
@@ -615,7 +615,7 @@ impl PulseApp {
             let limited = state.target.system_logical_processors > state.target.logical_processors;
             let note = if limited {
                 format!(
-                    "Windows exposes {} logical processors across processor groups. SiR Task Manager can configure the first {} for this process.",
+                    "Windows exposes {} logical processors across processor groups. SiR System Suite can configure the first {} for this process.",
                     state.target.system_logical_processors, state.target.logical_processors
                 )
             } else {
@@ -644,7 +644,7 @@ impl PulseApp {
         let result = modal(ctx, theme, "system-monitor", 430.0, |ui| {
             modal_icon(ui, theme, "🌡");
             modal_title(ui, theme, "Hardware temperatures", 18.0);
-            modal_text(ui, theme, "Temperature monitoring is handled by SiR System Monitor. It is not installed in a location SiR Task Manager can detect on this PC.");
+            modal_text(ui, theme, "Temperature monitoring is handled by SiR System Monitor. It is not installed in a location SiR System Suite can detect on this PC.");
             action = modal_actions(ui, theme, &[("Close", Kind::Secondary, true, true), ("View on GitHub", Kind::Primary, true, true)], narrow);
         });
         if action == Some(1) {
@@ -684,7 +684,7 @@ impl PulseApp {
             modal_title(ui, theme, "Enable Network Control", 21.0);
             // `.driver-warning`.
             let warning_strong = "WinDivert adds a signed packet filter to the Windows networking stack while it is active.";
-            let warning_rest = " SiR Task Manager uses it to delay and reinject traffic for per-application upload and download caps. Starting it requires administrator approval; stopping Network Control closes the driver handles again.";
+            let warning_rest = " SiR System Suite uses it to delay and reinject traffic for per-application upload and download caps. Starting it requires administrator approval; stopping Network Control closes the driver handles again.";
             let height = rich_height(ui, &[(warning_strong, theme.text, 700), (warning_rest, theme.muted, 400)], f, width - 26.0) + 26.0;
             let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
             ui.painter().rect(rect, 8.0, Color32::from_rgba_unmultiplied(255, 180, 65, 15), Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 180, 65, 61)), StrokeKind::Inside);
@@ -693,7 +693,7 @@ impl PulseApp {
             // `.driver-boundary-note`.
             let note = [
                 ("What is installed?", theme.text_a(0.78), 700),
-                (" SiR Task Manager bundles the official signed WinDivert 2.2.2 runtime and a small user-mode packet engine. It does not disable Secure Boot, enable test-signing, or permanently install the old unsigned PulseNet driver.", theme.text_a(0.78), 400),
+                (" SiR System Suite bundles the official signed WinDivert 2.2.2 runtime and a small user-mode packet engine. It does not disable Secure Boot, enable test-signing, or permanently install the old unsigned PulseNet driver.", theme.text_a(0.78), 400),
             ];
             let height = rich_height(ui, &note, f, width - 4.0);
             let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
