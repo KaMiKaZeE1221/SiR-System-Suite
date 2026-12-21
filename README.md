@@ -2,12 +2,50 @@
 
 SiR System Monitor, SiR Task Manager and SiR Latency Monitor in one native Windows app, written in Rust (eframe/egui). One window, one tray icon, one settings area and one installer, with every feature of the three apps.
 
+![Dashboard](docs/screenshots/dashboard.png)
+
 - **Monitor:** live sensor dashboard and Summary, Fan Control with saved curves, on-screen overlay, sensor alerts, Web Monitor, profiles and Discord Rich Presence.
 - **System:** Processes, Performance, App history, Users, Details and Services, plus Network Control (per-app bandwidth limits and blocking).
 - **Network:** live latency to your targets, history, logging and alerts.
 - **Settings:** General (theme, start-up and tray, performance, logs and cache, backup, updates) plus Monitor, System and Network settings.
 
+## Prefer just one of them?
+
+Not everyone wants the all-in-one. Each part is still available as its own app, and they keep getting updates:
+
+| App | What it does |
+| --- | --- |
+| [SiR System Monitor](https://github.com/KaMiKaZeE1221/SiR-System-Monitor) | Hardware sensors, dashboard, overlay, fan control and Web Monitor |
+| [SiR Task Manager](https://github.com/KaMiKaZeE1221/SiR-Task-Manager) | Processes, performance, services and per-app bandwidth control |
+| [SiR Latency Monitor](https://github.com/KaMiKaZeE1221/SiR-Latency-Monitor) | Latency, jitter and packet loss to the targets you choose |
+
 It installs alongside the three separate apps and keeps its own settings in `%APPDATA%\SiR System Suite`. On first launch it copies the settings of any of the three apps it finds.
+
+## Screenshots
+
+**Summary mode:** minimum, average and maximum for every sensor since you started watching.
+![Summary mode](docs/screenshots/summary.png)
+
+**Fan Control:** per-channel control, a global curve and saved curves.
+![Fan Control](docs/screenshots/fan.png)
+
+**Processes:** apps and background processes grouped like Windows Task Manager, with GPU, VRAM, network and disk per process.
+![Processes](docs/screenshots/processes.png)
+
+**Performance:** CPU, memory, disks, GPU and network graphs.
+![Performance](docs/screenshots/performance.png)
+
+**Network Control:** per-app bandwidth limits, priorities and blocking through the packet engine.
+![Network Control](docs/screenshots/netcontrol.png)
+
+**Latency:** live latency, jitter and loss for every target.
+![Latency](docs/screenshots/latency.png)
+
+**Targets:** local devices and internet endpoints side by side.
+![Targets](docs/screenshots/targets.png)
+
+**Settings:** one settings area for the whole suite.
+![Settings](docs/screenshots/set-general.png)
 
 ## Install
 
