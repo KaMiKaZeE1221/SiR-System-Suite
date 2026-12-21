@@ -889,9 +889,9 @@ pub fn open_external(url: &str) -> Result<Value, String> {
 }
 
 pub fn check_for_updates() -> Result<Value, String> {
-    let fallback_url = "https://github.com/KaMiKaZeE1221/SiR-System-Monitor/releases/latest";
+    let fallback_url = "https://github.com/KaMiKaZeE1221/SiR-System-Suite/releases/latest";
     let response =
-        ureq::get("https://api.github.com/repos/KaMiKaZeE1221/SiR-System-Monitor/releases/latest")
+        ureq::get("https://api.github.com/repos/KaMiKaZeE1221/SiR-System-Suite/releases/latest")
             .header("User-Agent", crate::branding::USER_AGENT)
             .header("Accept", "application/vnd.github+json")
             .call()

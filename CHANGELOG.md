@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5 - 2026-12-21
+
+- **In-app updates.** SiR System Suite now checks its own GitHub releases, the same way SiR System Monitor, SiR Task Manager and SiR Latency Monitor do. Each release carries a `latest.yml` that names the installer, its size and its SHA-512. Settings → General → Updates & about shows the newest version and its release notes, downloads the installer, checks it against that hash and runs it. **Check for updates on start-up** works again, now that the suite has its own release channel.
+- Releases are published from `scripts/publish-release.ps1`, which builds the installer and `latest.yml` and uses this changelog for the release notes.
+
 ## 0.1.4 - 2026-12-21
 
 - **Animations cover the whole suite.** The animation switches and speed now drive the System and Network pages too: hovers, switches, page and tab transitions, menus, dialogs and notices. Turning animations off stops them everywhere. "Dashboard & Summary" is now called **Page transitions**.

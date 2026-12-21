@@ -2,7 +2,8 @@ param(
     [switch]$SkipBuild
 )
 
-# Builds the SiR System Suite installer into V<version>\SiR-System-Suite-Setup-<version>.exe.
+# Builds V<version>\SiR-System-Suite-Setup-<version>.exe and latest.yml.
+# Attach both files to the GitHub release; the in-app updater reads latest.yml.
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -62,3 +63,5 @@ if ($LASTEXITCODE -ne 0) {
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $outputFile).Hash
 Write-Host "Built $outputFile"
 Write-Host "SHA-256 $hash"
+
+& (Join-Path $PSScriptRoot 'write-latest-yml.ps1') -Installer $outputFile -Version $version

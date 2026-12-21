@@ -17,9 +17,8 @@ use sha2::{Digest, Sha512};
 
 use crate::web_view::base64;
 
-/// GitHub repository the suite updates from. Empty until SiR System Suite has one:
-/// the check then reports that there is no update channel yet, and nothing is downloaded.
-pub const REPOSITORY: &str = "";
+/// GitHub repository the suite updates from; each release carries the installer and latest.yml.
+pub const REPOSITORY: &str = "KaMiKaZeE1221/SiR-System-Suite";
 const USER_AGENT: &str = concat!("SiR-System-Suite/", env!("CARGO_PKG_VERSION"));
 
 /// The fields of electron-builder's `latest.yml` the updater needs.
