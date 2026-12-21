@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6 - 2026-12-21
+
+- **Discord shows SiR System Suite.** Rich Presence now reads "Playing SiR System Suite" instead of SiR System Monitor, the second line shows the suite's name and version, and the button links to the suite's GitHub page.
+- The README explains what the suite is and what each part does, with screenshots and links to the standalone apps.
+
 ## 0.1.5 - 2026-12-21
 
 - **In-app updates.** SiR System Suite now checks its own GitHub releases, the same way SiR System Monitor, SiR Task Manager and SiR Latency Monitor do. Each release carries a `latest.yml` that names the installer, its size and its SHA-512. Settings → General → Updates & about shows the newest version and its release notes, downloads the installer, checks it against that hash and runs it. **Check for updates on start-up** works again, now that the suite has its own release channel.

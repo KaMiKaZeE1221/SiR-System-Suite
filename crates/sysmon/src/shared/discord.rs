@@ -35,7 +35,7 @@ impl DiscordPresence {
         // Same presence as the Electron build: details, version line, elapsed time,
         // the app's artwork and a link to the project.
         let version = env!("CARGO_PKG_VERSION");
-        let state = format!("Desktop dashboard | v{version}");
+        let state = format!("SiR System Suite | v{version}");
         let small_text = format!("Version {version}");
         let started = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -44,6 +44,8 @@ impl DiscordPresence {
         match client.connect().and_then(|_| {
             client.set_activity(
                 activity::Activity::new()
+                    // Shown as "Playing SiR System Suite" instead of the Discord application's own name.
+                    .name("SiR System Suite")
                     .details("Monitoring system performance")
                     .state(&state)
                     .timestamps(activity::Timestamps::new().start(started))
@@ -55,8 +57,8 @@ impl DiscordPresence {
                             .small_text(&small_text),
                     )
                     .buttons(vec![activity::Button::new(
-                        "Project",
-                        "https://github.com/KaMiKaZeE1221/SiR-System-Monitor",
+                        "SiR System Suite",
+                        "https://github.com/KaMiKaZeE1221/SiR-System-Suite",
                     )]),
             )
         }) {
