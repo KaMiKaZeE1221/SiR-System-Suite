@@ -1093,7 +1093,7 @@ impl NativeMonitorApp {
         let mut items: [(&str, &mut bool); 5] = [
             ("Settings dropdowns", &mut animations.settings_dropdowns),
             ("Menus & dialogs", &mut animations.dialogs),
-            ("Dashboard & Summary", &mut animations.views),
+            ("Page transitions", &mut animations.views),
             ("Sensor card icons", &mut animations.sensor_icons),
             ("Settings icons", &mut animations.settings_icons),
         ];
@@ -1151,7 +1151,7 @@ impl NativeMonitorApp {
         kit::note(
             ui,
             theme,
-            "These lightweight effects are saved with profiles and apply to both the app and the Web Monitor: settings dropdowns, dialogs and menus, the Dashboard and Summary switch, and card and settings icons when you hover over them.",
+            "These effects apply to every page of the suite and to the Web Monitor. Turning animations off stops hover effects, switches, page and tab transitions, menus, dialogs and notices everywhere. Speed changes how long each one takes.",
         );
         if changed {
             self.mark_dirty();
@@ -2171,11 +2171,10 @@ impl NativeMonitorApp {
             }
             any = true;
             let group_enabled = !self.settings.layout.hidden_groups.contains(group);
-            let collapsed_id = Id::unique(("sensor-group-collapsed", group));
-            let collapsed = ui
-                .data(|data| data.get_temp::<bool>(collapsed_id))
-                .unwrap_or(false)
+            // Groups start closed; the ones you open are remembered (suite.json).
+            let collapsed = !self.suite_state.open_sensor_groups.iter().any(|open| open == group)
                 && query.is_empty();
+            let toggled = std::cell::Cell::new(false);
             let block_fill = if theme.dark {
                 Color32::from_rgb(0x1b, 0x1b, 0x1b)
             } else {
@@ -2337,7 +2336,7 @@ impl NativeMonitorApp {
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .clicked()
                     {
-                        ui.data_mut(|data| data.insert_temp(collapsed_id, !collapsed));
+                        toggled.set(true);
                     }
                     if collapsed || rows.is_empty() {
                         return;
@@ -2353,6 +2352,15 @@ impl NativeMonitorApp {
                     self.sensor_rows(ui, theme, group, &rows, &mut actions, &mut changed);
                 });
             let _ = block;
+            if toggled.get() {
+                let open = &mut self.suite_state.open_sensor_groups;
+                if let Some(index) = open.iter().position(|name| name == group) {
+                    open.remove(index);
+                } else {
+                    open.push(group.to_owned());
+                }
+                self.suite_state.save();
+            }
         }
         if !any {
             kit::note(
@@ -3196,32 +3204,58 @@ impl NativeMonitorApp {
                 }
             },
         );
-        let cache = crate::cache_directory();
-        let size = crate::directory_size(&cache);
-        if kit::button(
+        note_gap(ui);
+        kit::note(
             ui,
             theme,
-            icon::TRASH3,
-            "Clear App Cache",
-            ButtonKind::Normal,
-        )
-        .clicked()
-        {
-            let _ = std::fs::remove_dir_all(&cache);
-            self.notify("App cache cleared.");
+            "Disabling hardware acceleration draws the suite on the processor instead of the graphics card, so it uses almost no GPU memory but more CPU while the window is open. Use it to save GPU memory or for GPU-driver problems; it takes effect after restarting the suite.",
+        );
+        note_gap(ui);
+        self.cache_rows(ui, theme);
+    }
+
+    /// Every cache of the suite with its size and a Clear button, then Clear all.
+    fn cache_rows(&mut self, ui: &mut Ui, theme: &Theme) {
+        let items = crate::cache::items();
+        let total: u64 = items.iter().map(|item| item.size).sum();
+        kit::caption(ui, theme, &format!("Cache: {} in total", crate::format_bytes(total)));
+        let mut clear = None;
+        for item in &items {
+            let width = ui.available_width();
+            ui.horizontal(|ui| {
+                ui.set_width(width);
+                ui.vertical(|ui| {
+                    ui.set_width(width - 170.0);
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new(format!("{}  ·  {}", item.title, crate::format_bytes(item.size))).font(kit::medium(theme, 12.0)).color(theme.text));
+                    kit::note(ui, theme, item.detail);
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let enabled = item.size > 0;
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(90.0, 32.0), Sense::hover());
+                    if kit::paint_button(ui, theme, rect, "", "Clear", ButtonKind::Normal, enabled, ui.id().with(("clear-cache", item.title))).clicked() {
+                        clear = Some(item.kind);
+                    }
+                });
+            });
+            let y = ui.cursor().top() + 2.0;
+            let left = ui.min_rect().left();
+            ui.painter().line_segment([Pos2::new(left, y), Pos2::new(left + width, y)], Stroke::new(1.0, theme.outline));
+            ui.add_space(6.0);
         }
-        note_gap(ui);
-        kit::note(
-            ui,
-            theme,
-            &format!("Cache size: {}", crate::format_bytes(size)),
-        );
-        note_gap(ui);
-        kit::note(
-            ui,
-            theme,
-            "Disabling hardware acceleration draws SiR on the processor instead of the graphics card, so it uses almost no GPU memory but more CPU while the window is open. Use it to save GPU memory or for GPU-driver problems; it takes effect after restarting SiR. Clearing the cache removes regenerable sensor-catalog data only; profiles, layouts, sensor choices, and custom names are preserved.",
-        );
+        let all = kit::button(ui, theme, icon::TRASH3, "Clear All Cache", ButtonKind::Normal).clicked();
+        let kinds: Vec<_> = if all { items.iter().map(|item| item.kind).collect() } else { clear.into_iter().collect() };
+        if !kinds.is_empty() {
+            let mut freed = 0;
+            for kind in kinds {
+                if kind == crate::cache::CacheKind::ProcessIcons {
+                    self.tasks.shared().icons.clear_cache();
+                    self.tasks.process_icons.clear();
+                }
+                freed += crate::cache::clear(kind);
+            }
+            self.notify(format!("Cache cleared: {} freed.", crate::format_bytes(freed)));
+        }
     }
 
     fn section_logging(&mut self, ui: &mut Ui, theme: &Theme) {
@@ -3291,7 +3325,7 @@ impl NativeMonitorApp {
         kit::note(
             ui,
             theme,
-            "Logs include startup and hardware context, sensor discovery milestones, collector/FPS/provider state, slow-read warnings, recovery actions, and important web, overlay, fan-control, profile, settings, and diagnostic activity. Live sensor values are not written every refresh. Logs rotate automatically at 5 MB. SiR first uses a Logs folder beside the installed executable; if Windows blocks writes there, it reports and uses the per-user app-data Logs folder instead.",
+            "Logs cover the whole suite: startup and hardware context, sensor discovery milestones, collector/FPS/provider state, slow-read warnings, recovery actions, and important web, overlay, fan-control, profile, settings, and diagnostic activity, System actions (ending tasks, priorities, services, Network Control rules) and Network events (targets added or removed, targets that stop or start responding, latency alerts). Advanced logging also records page changes and settings changes. Live sensor values are not written every refresh. Logs rotate automatically at 5 MB. SiR first uses a Logs folder beside the installed executable; if Windows blocks writes there, it reports and uses the per-user app-data Logs folder instead.",
         );
     }
 

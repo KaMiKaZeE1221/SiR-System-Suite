@@ -926,7 +926,7 @@ impl App {
     fn window_control(&mut self, ui: &mut Ui, rect: Rect, id: &str, icon: Icon, close: bool) -> egui::Response {
         let p = self.kit.pal.clone();
         let resp = ui.interact(rect, Id::new(id), Sense::click());
-        let t = ui.ctx().animate_bool_with_time(Id::new(id).with("h"), resp.hovered(), 0.15);
+        let t = ui.ctx().animate_bool_with_time(Id::new(id).with("h"), resp.hovered(), bus::motion::dur(0.15));
         let (bg, fg) = if close {
             (C::hex("#e81123").alpha(t), p.muted.lerp(WHITE, t))
         } else {
@@ -978,7 +978,7 @@ impl App {
             let id = Id::new(("nav", label));
             let resp = ui.interact(r, id, Sense::click());
             let active = self.view == view;
-            let t = ctx.animate_bool_with_time(id.with("h"), resp.hovered(), 0.16);
+            let t = ctx.animate_bool_with_time(id.with("h"), resp.hovered(), bus::motion::dur(0.16));
             if active {
                 let layers = [Layer::Linear(100.0, p.accent_soft, p.muted.fade(0.05))];
                 self.kit.bg(ui, r, 11.0, &layers, Some(p.accent.fade(0.18)));
@@ -1476,7 +1476,7 @@ impl App {
             self.scroll_reset = false;
         }
         let now = ctx.input(|i| i.time);
-        let t = ((now - self.view_born) / 0.28).clamp(0.0, 1.0) as f32;
+        let t = bus::motion::view_progress(now - self.view_born, 0.28);
         let e = kit::ease(t);
         area.show(&mut child, |ui| {
             let origin = ui.max_rect().min;

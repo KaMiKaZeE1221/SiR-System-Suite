@@ -659,6 +659,11 @@ impl PulseApp {
                 "The Windows administrator operation failed. The full diagnostic was saved to pulse-diagnostics.log."
                     .into();
         }
+        if error {
+            bus::log::warn("System", message.clone());
+        } else {
+            bus::log::info("System", message.clone());
+        }
         self.toasts.push(ToastItem { message, error, created: Instant::now() });
     }
 

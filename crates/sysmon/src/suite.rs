@@ -144,11 +144,13 @@ pub(crate) struct SuiteState {
     pub general_open: bool,
     /// Navigation groups the user folded away, by caption.
     pub closed_groups: Vec<String>,
+    /// Sensor Selection groups left open in Monitor settings (all start closed).
+    pub open_sensor_groups: Vec<String>,
 }
 
 impl Default for SuiteState {
     fn default() -> Self {
-        Self { page: SuitePage::Dashboard, nav_collapsed: false, monitor_tab: String::new(), system_tab: String::new(), network_tab: String::new(), general_tab: String::new(), general_open: false, closed_groups: Vec::new() }
+        Self { page: SuitePage::Dashboard, nav_collapsed: false, monitor_tab: String::new(), system_tab: String::new(), network_tab: String::new(), general_tab: String::new(), general_open: false, closed_groups: Vec::new(), open_sensor_groups: Vec::new() }
     }
 }
 
@@ -304,7 +306,7 @@ fn migrate_first_launch() {
         &[appdata.join("SiR Latency Monitor"), appdata.join("NetPulse")],
         &latency_dir(),
         "settings.json",
-        &["logs"],
+        &[&["logs"][..], crate::cache::electron_leftover_names()].concat(),
     );
 }
 
@@ -409,6 +411,9 @@ impl NativeMonitorApp {
             self.latency.app.open_view(view, ctx);
         }
         self.tasks.set_visible(self.part == Part::Tasks && !self.window_hidden);
+        if self.suite_state.page != page {
+            bus::log::debug("Suite", format!("Opened {}", page.nav().1));
+        }
         self.suite_state.page = page;
         self.suite_state.save();
         ctx.request_repaint();
@@ -516,7 +521,7 @@ impl NativeMonitorApp {
                 let id = Id::new(("suite-nav", page as u8));
                 let response = ui.interact(item, id, Sense::click());
                 let active = page == current;
-                let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), 0.12);
+                let hover = ctx.animate_bool_with_time(id.with("hover"), response.hovered(), bus::motion::dur(0.12));
                 if active {
                     painter.rect_filled(item, CornerRadius::same(8), theme.accent.gamma_multiply(0.18));
                     painter.rect_filled(

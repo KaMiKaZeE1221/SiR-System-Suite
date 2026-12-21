@@ -53,6 +53,22 @@ impl NativeMonitorApp {
     }
 
     /// Writes a DEBUG entry when advanced logging is on (once per change of `key`).
+    /// Writes what the System and Network parts queued since the last frame.
+    pub(crate) fn write_part_logs(&mut self) {
+        let entries = bus::log::take();
+        if entries.is_empty() {
+            return;
+        }
+        let advanced = self.behavior_flag("enableAdvancedLogging");
+        for entry in entries {
+            if entry.level == "DEBUG" && !advanced {
+                continue;
+            }
+            let message = entry.message.split_whitespace().collect::<Vec<_>>().join(" ");
+            self.bridge.write_system_log(entry.level, entry.source, &message);
+        }
+    }
+
     pub(crate) fn log_advanced(&mut self, key: &str, source: &str, message: &str) {
         if self.behavior_flag("enableAdvancedLogging") {
             self.log_activity("DEBUG", source, &format!("advanced-{key}"), message, None);

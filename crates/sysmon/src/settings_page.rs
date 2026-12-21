@@ -323,7 +323,7 @@ fn section_description(title: &str) -> &'static str {
         "Color Theme" => "Light or dark, and the accent colour used across the whole suite",
         "Layout" => "Card sizes for the dashboard, Summary mode and the browser view",
         "Font Settings" => "Text size and typeface of the dashboard cards",
-        "Animations" => "Motion for menus, dialogs, the dashboard and icons",
+        "Animations" => "Motion on every page: hovers, switches, page changes, menus and dialogs",
         "On-Screen Overlay" => "Readings shown above games and desktop apps",
         "Temperature Unit" => "How temperatures are shown everywhere",
         "Custom Colors" => "Colours of the text, values and graphs on sensor cards",

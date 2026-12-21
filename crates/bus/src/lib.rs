@@ -6,7 +6,9 @@
 
 pub mod fonts;
 pub mod gpu;
+pub mod log;
 pub mod look;
+pub mod motion;
 pub mod requests;
 
 use std::sync::atomic::{AtomicBool, Ordering};

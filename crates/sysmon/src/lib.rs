@@ -49,6 +49,7 @@ mod motion;
 mod overlay;
 mod ping;
 mod platform;
+mod cache;
 mod settings_page;
 mod suite;
 mod theme;
@@ -847,6 +848,18 @@ impl NativeMonitorApp {
             self.theme = Theme::from_layout(layout, system_dark);
             self.theme.apply_visuals(ctx);
             self.appearance_key = key;
+            // The animation switches and speed apply to every page of the suite.
+            let animations = &layout.animations;
+            bus::motion::set(bus::motion::Motion {
+                enabled: animations.enabled,
+                views: animations.enabled && animations.views,
+                dialogs: animations.enabled && animations.dialogs,
+                scale: match animations.speed.as_str() {
+                    "calm" => 1.3,
+                    "lively" => 0.76,
+                    _ => 1.0,
+                },
+            });
             let rgb = |color: egui::Color32| [color.r(), color.g(), color.b()];
             bus::look::set(bus::look::Look {
                 dark: self.theme.dark,
@@ -1772,6 +1785,7 @@ impl eframe::App for NativeMonitorApp {
         self.tasks.tick(ctx);
         self.latency.app.tick(ctx);
         self.handle_part_requests(ctx);
+        self.write_part_logs();
         if let Some(at) = self.trim_at {
             let now = Instant::now();
             if now >= at {
@@ -1928,9 +1942,7 @@ fn iso_timestamp_for_file() -> String {
 }
 
 /// Regenerable data only: the window/layout state eframe keeps between runs.
-fn cache_directory() -> PathBuf {
-    platform::config_dir().join("cache")
-}
+
 
 fn directory_size(path: &std::path::Path) -> u64 {
     std::fs::read_dir(path)

@@ -128,7 +128,7 @@ impl App {
 
         // Pane, with its `paneIn` animation.
         let now = ctx.input(|i| i.time);
-        let t = super::kit::ease(((now - self.pane_born) / 0.22).clamp(0.0, 1.0) as f32);
+        let t = super::kit::ease(bus::motion::view_progress(now - self.pane_born, 0.22));
         let pane_top = y + 5.0 * (1.0 - t);
         let mut pane_ui = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(c.left() - 30.0, pane_top - 30.0), Vec2::new(c.width() + 60.0, 100000.0))));
         if t < 1.0 {

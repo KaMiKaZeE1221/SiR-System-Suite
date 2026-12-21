@@ -840,6 +840,7 @@ pub struct SchedulingUpdate {
 }
 
 pub fn set_scheduling(shared: &Arc<Shared>, update: SchedulingUpdate) -> Result<Scheduling, String> {
+    bus::log::info("System", format!("Changing CPU scheduling of process {}", update.pid));
     let pid = safe_pid(update.pid)?;
     let (cores, mask) = affinity_mask_from_cores(&update.cores)?;
     if !ALLOWED_PRIORITIES.contains(&update.priority.as_str()) {
@@ -888,6 +889,7 @@ pub fn set_scheduling(shared: &Arc<Shared>, update: SchedulingUpdate) -> Result<
 
 /// `process:priority`.
 pub fn set_priority(shared: &Arc<Shared>, pid: u32, priority: &str) -> Result<(), String> {
+    bus::log::info("System", format!("Setting priority of process {pid} to {priority}"));
     let detail = get_scheduling(shared, pid, false)?;
     set_scheduling(
         shared,
@@ -983,6 +985,7 @@ pub fn reset_icon(shared: &Shared, pid: u32) -> Result<String, String> {
 }
 
 pub fn end_process(pid: u32, tree: bool) -> Result<(), String> {
+    bus::log::info("System", format!("Ending process {pid}{}", if tree { " and its child processes" } else { "" }));
     let pid = safe_pid(pid)?;
     if pid == platform::current_pid() {
         return Err("SiR System Suite cannot end itself from this view.".into());
@@ -1028,6 +1031,7 @@ pub fn search_online(name: &str) {
 }
 
 pub fn run_task(command: &str, as_admin: bool) -> Result<(), String> {
+    bus::log::info("System", format!("Running new task: {command}{}", if as_admin { " (as administrator)" } else { "" }));
     let value = command.trim();
     if value.is_empty() {
         return Err("Enter a command or application name.".into());
@@ -1072,6 +1076,7 @@ pub fn services() -> Vec<Service> {
 }
 
 pub fn control_service(name: &str, action: &str) -> Result<(), String> {
+    bus::log::info("System", format!("Service {name}: {action}"));
     let quoted = ps_quote(name);
     let script = match action {
         "restart" => format!("Restart-Service -Name {quoted} -Force -ErrorAction Stop"),
@@ -1166,6 +1171,7 @@ pub fn task_manager_status() -> TaskManagerReplacement {
 }
 
 pub fn set_task_manager_replacement(shared: &Shared, enabled: bool) -> Result<TaskManagerReplacement, String> {
+    bus::log::info("System", format!("{} Windows Task Manager replacement", if enabled { "Turning on" } else { "Turning off" }));
     if !platform::is_packaged() {
         return Err("Task Manager replacement is only available in a packaged SiR System Suite build.".into());
     }

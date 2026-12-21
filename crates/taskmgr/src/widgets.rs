@@ -366,7 +366,7 @@ pub fn plain_button(
 pub fn switch(ui: &mut Ui, theme: &Theme, id: Id, on: bool, enabled: bool) -> Response {
     let (rect, response) =
         ui.allocate_exact_size(Vec2::new(34.0, 18.0), if enabled { Sense::click() } else { Sense::hover() });
-    let t = ui.ctx().animate_bool_with_time(id, on, 0.2);
+    let t = ui.ctx().animate_bool_with_time(id, on, bus::motion::dur(0.2));
     let track = lerp_color(theme.surface3, theme.accent, t);
     let knob = lerp_color(Color32::from_rgb(0x9c, 0xa4, 0xaa), Color32::from_rgb(0x0b, 0x15, 0x11), t);
     let painter = ui.painter();

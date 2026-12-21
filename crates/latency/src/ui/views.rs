@@ -226,7 +226,7 @@ impl App {
             let mut r = Rect::from_min_size(Pos2::new(c.left() + col as f32 * (col_w + 13.0), top + row as f32 * (tile_h + 13.0)), Vec2::new(col_w, tile_h));
             let id = Id::new(("tile", i));
             let hovered = ui.rect_contains_pointer(r);
-            let t = ui.ctx().animate_bool_with_time(id, hovered, 0.2);
+            let t = ui.ctx().animate_bool_with_time(id, hovered, bus::motion::dur(0.2));
             r = r.translate(Vec2::new(0.0, -t));
             self.kit.shadow_soft(ui.painter(), r, 16.0);
             let (w, h) = (r.width(), r.height());
@@ -488,7 +488,7 @@ impl App {
                 ctx.set_cursor_icon(egui::CursorIcon::Grab);
             }
             let hovered = if dragging_id.is_some() { is_dragged } else { ui.rect_contains_pointer(base) };
-            let t = ctx.animate_bool_with_time(id.with("h"), hovered, 0.2);
+            let t = ctx.animate_bool_with_time(id.with("h"), hovered, bus::motion::dur(0.2));
             if t > 0.0 && t < 1.0 {
                 ctx.request_repaint();
             }

@@ -392,7 +392,7 @@ impl Kit {
     pub fn btn(&mut self, ui: &mut Ui, rect: Rect, id: Id, kind: BtnKind, icon: Option<Icon>, label: &str, small: bool, enabled: bool) -> Response {
         let resp = ui.interact(rect, id, if enabled { Sense::click() } else { Sense::hover() });
         let hovered = enabled && resp.hovered();
-        let t = ui.ctx().animate_bool_with_time(id.with("h"), hovered, 0.16);
+        let t = ui.ctx().animate_bool_with_time(id.with("h"), hovered, bus::motion::dur(0.16));
         let pressed = enabled && resp.is_pointer_button_down_on();
         let rect = if pressed { rect.translate(Vec2::new(0.0, 1.0)) } else { rect };
         let radius = if small { 8.0 } else { 10.0 };
@@ -458,7 +458,7 @@ impl Kit {
     /// `.icon-btn`: 28×28 (or `size`) transparent button with a 15 px icon.
     pub fn icon_btn(&mut self, ui: &mut Ui, rect: Rect, id: Id, icon: Icon, icon_size: f32, color: C, hover_color: C, hover_bg: C, radius: f32) -> Response {
         let resp = ui.interact(rect, id, Sense::click());
-        let t = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), 0.15);
+        let t = ui.ctx().animate_bool_with_time(id.with("h"), resp.hovered(), bus::motion::dur(0.15));
         if t > 0.0 {
             ui.painter().rect_filled(rect, radius, hover_bg.fade(t).c32());
         }
@@ -474,7 +474,7 @@ impl Kit {
     /// `.switch` (40×22), `.switch.large` (48×26) or `.switch.tiny` (32×18).
     pub fn switch(&mut self, ui: &mut Ui, rect: Rect, id: Id, on: bool) -> bool {
         let resp = ui.interact(rect, id, Sense::click());
-        let t = ui.ctx().animate_bool_with_time(id.with("on"), on, 0.22);
+        let t = ui.ctx().animate_bool_with_time(id.with("on"), on, bus::motion::dur(0.22));
         let p = self.pal.clone();
         let h = rect.height();
         let radius = h / 2.0;

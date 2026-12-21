@@ -329,6 +329,7 @@ fn start_engine_through_task(shared: &Shared) -> Option<Value> {
 /// Runs in the elevated scheduled-task process: starts the engine for the window
 /// that asked, if that window is this same executable.
 pub fn launch_engine_for_request(config_dir: &std::path::Path) -> Result<(), String> {
+    bus::log::info("Network Control", "Starting the network engine");
     let request = request_file(config_dir);
     let pid: u32 = std::fs::read_to_string(&request)
         .map_err(|error| error.to_string())?
@@ -487,6 +488,7 @@ pub fn driver_status(shared: &Shared) -> DriverStatus {
 }
 
 pub fn install_driver(shared: &Shared) -> Result<DriverStatus, String> {
+    bus::log::info("Network Control", "Installing the packet driver");
     let status = driver_status(shared);
     if !status.package_present {
         return Err("This SiR System Suite build does not contain the WinDivert packet engine.".into());
@@ -509,6 +511,7 @@ pub fn install_driver(shared: &Shared) -> Result<DriverStatus, String> {
 }
 
 pub fn uninstall_driver(shared: &Shared) -> Result<DriverStatus, String> {
+    bus::log::info("Network Control", "Removing the packet driver");
     stop_engine()?;
     let mut status = driver_status(shared);
     if status.installed {
@@ -814,6 +817,7 @@ pub fn load_policies(config_dir: &std::path::Path) -> BTreeMap<String, NetworkPo
 }
 
 pub fn apply_policies(shared: &Shared, values: &[NetworkPolicy]) -> Result<Vec<NetworkPolicy>, String> {
+    bus::log::info("Network Control", format!("Applying {} app rule(s)", values.len()));
     let policies = values.iter().map(normalize_policy).collect::<Result<Vec<_>, _>>()?;
     if policies.is_empty() {
         return Ok(Vec::new());
@@ -846,6 +850,7 @@ pub fn apply_policies(shared: &Shared, values: &[NetworkPolicy]) -> Result<Vec<N
 }
 
 pub fn remove_policies(shared: &Shared, paths: &[String]) -> Result<(), String> {
+    bus::log::info("Network Control", format!("Removing {} app rule(s)", paths.len()));
     let mut keys: Vec<String> = paths
         .iter()
         .map(|path| path.to_lowercase())
@@ -879,6 +884,7 @@ pub fn remove_policies(shared: &Shared, paths: &[String]) -> Result<(), String> 
 }
 
 pub fn clear_policies(shared: &Shared) -> Result<(), String> {
+    bus::log::info("Network Control", "Clearing all app rules");
     let policies = shared.policies();
     let driver = driver_status(shared);
     stop_engine()?;
@@ -902,6 +908,7 @@ pub fn clear_policies(shared: &Shared) -> Result<(), String> {
 }
 
 pub fn close_tcp_connection(shared: &Shared, connection: &NetworkConnection) -> Result<(), String> {
+    bus::log::info("Network Control", "Closing a TCP connection");
     let ipv4 = |value: &str| value.parse::<std::net::Ipv4Addr>().is_ok();
     if connection.protocol != "TCP" || !ipv4(&connection.local_address) || !ipv4(&connection.remote_address) {
         return Err("Only established IPv4 TCP connections can be closed without the driver.".into());

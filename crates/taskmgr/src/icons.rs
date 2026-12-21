@@ -355,6 +355,14 @@ impl IconStore {
         apply(guard.as_mut().expect("cache index loaded"))
     }
 
+    /// Deletes the saved process icons; they are extracted again as programs are seen.
+    pub fn clear_cache(&self) {
+        let mut guard = self.cache.lock().unwrap_or_else(|poison| poison.into_inner());
+        *guard = None;
+        let _ = std::fs::remove_dir_all(self.cache_dir());
+        let _ = std::fs::remove_file(self.config_dir.join("process-icon-cache.json"));
+    }
+
     pub fn save_cache(&self) {
         let guard = self.cache.lock().unwrap_or_else(|poison| poison.into_inner());
         if let Some(index) = guard.as_ref() {

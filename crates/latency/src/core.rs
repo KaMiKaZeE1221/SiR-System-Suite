@@ -331,7 +331,14 @@ impl Core {
     }
 
     pub fn toast(&self, title: impl Into<String>, message: impl Into<String>, tone: Tone) {
-        self.toasts.lock().push(Toast { title: title.into(), message: message.into(), tone });
+        let (title, message) = (title.into(), message.into());
+        let line = if message.is_empty() { title.clone() } else { format!("{title}: {message}") };
+        if matches!(tone, Tone::Danger | Tone::Warn) {
+            bus::log::warn("Latency", line);
+        } else {
+            bus::log::info("Latency", line);
+        }
+        self.toasts.lock().push(Toast { title, message, tone });
         self.repaint();
     }
 
@@ -479,6 +486,15 @@ impl Core {
             let st = map.entry(host.id.clone()).or_default();
             st.sent += 1;
             st.last_t = t;
+            // Reachability changes go to the suite log (once per change, not per probe).
+            if ok && st.loss_streak >= 3 {
+                bus::log::info("Latency", format!("{} ({}) is responding again after {} lost probes", host.label, host.address, st.loss_streak));
+            } else if !ok && st.loss_streak + 1 == 3 {
+                bus::log::warn(
+                    "Latency",
+                    format!("{} ({}) stopped responding{}", host.label, host.address, result.error.as_deref().map(|e| format!(": {e}")).unwrap_or_default()),
+                );
+            }
             if ok {
                 st.success += 1;
                 st.last_ok = true;
@@ -573,6 +589,9 @@ impl Core {
     /// `settings:update`. Returns an error string like the IPC handler would throw.
     pub fn commit_settings(self: &Arc<Self>, patch: &Value) {
         let touches_monitoring = ["hosts", "intervalMs", "timeoutMs", "precisionMode"].iter().any(|k| patch.get(*k).is_some());
+        if let Some(keys) = patch.as_object().map(|object| object.keys().cloned().collect::<Vec<_>>().join(", ")) {
+            bus::log::debug("Latency", format!("Network settings changed: {keys}"));
+        }
         let next = {
             let current = self.settings.lock().clone();
             normalize_settings(&merge_settings(&current, patch))
@@ -603,6 +622,14 @@ impl Core {
         obj.insert("color".into(), json!(color));
         let host = normalize_host(&Value::Object(obj)).ok_or("Please enter a valid address without spaces.")?;
         let mut hosts = self.settings.lock().get("hosts").and_then(Value::as_array).cloned().unwrap_or_default();
+        bus::log::info(
+            "Latency",
+            format!(
+                "Target added: {} ({})",
+                host.get("label").and_then(Value::as_str).unwrap_or(""),
+                host.get("address").and_then(Value::as_str).unwrap_or("")
+            ),
+        );
         hosts.push(host);
         self.commit_settings(&json!({ "hosts": hosts }));
         Ok(())
@@ -645,6 +672,9 @@ impl Core {
     }
 
     pub fn remove_host(self: &Arc<Self>, id: &str) {
+        if let Some(host) = self.settings().hosts.iter().find(|host| host.id == id) {
+            bus::log::info("Latency", format!("Target removed: {} ({})", host.label, host.address));
+        }
         self.history.lock().remove(id);
         self.stats.lock().remove(id);
         let hosts: Vec<Value> = self
@@ -661,6 +691,7 @@ impl Core {
     }
 
     pub fn set_paused(self: &Arc<Self>, next: bool) {
+        bus::log::info("Latency", if next { "Probing paused" } else { "Probing resumed" });
         self.paused.store(next, Ordering::SeqCst);
         self.configure_runner();
         self.settings_rev.fetch_add(1, Ordering::SeqCst);

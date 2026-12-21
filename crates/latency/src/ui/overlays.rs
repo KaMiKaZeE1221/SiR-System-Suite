@@ -46,7 +46,7 @@ impl App {
         let p = self.kit.pal.clone();
         let w = width.min(full.width() - 48.0);
         let now = ctx.input(|i| i.time);
-        let t = super::kit::ease(((now - born) / 0.22).clamp(0.0, 1.0) as f32);
+        let t = super::kit::ease(bus::motion::dialog_progress(now - born, 0.22));
         if t < 1.0 {
             ctx.request_repaint();
         }
@@ -185,7 +185,7 @@ impl App {
             let r = Rect::from_center_size(Pos2::new(x + 12.5, cy), Vec2::splat(25.0));
             let id = Id::new(("swatch", i));
             let resp = o.interact(r, id, Sense::click());
-            let t = ctx.animate_bool_with_time(id.with("h"), resp.hovered(), 0.12);
+            let t = ctx.animate_bool_with_time(id.with("h"), resp.hovered(), bus::motion::dur(0.12));
             let rr = Rect::from_center_size(r.center(), r.size() * (1.0 + 0.12 * t));
             let c = C::hex(color);
             let active = m.color.eq_ignore_ascii_case(color);
@@ -381,8 +381,8 @@ impl App {
         for (i, t) in self.toasts.iter().enumerate().rev() {
             let h = heights[i];
             let age = now - t.born;
-            let (alpha, dx) = if age < 0.25 {
-                let k = super::kit::ease((age / 0.25) as f32);
+            let (alpha, dx) = if age < 0.25 && bus::motion::dialog_progress(age, 0.25) < 1.0 {
+                let k = super::kit::ease(bus::motion::dialog_progress(age, 0.25));
                 (k, 18.0 * (1.0 - k))
             } else if age > TOAST_LIFE {
                 let k = ((age - TOAST_LIFE) / 0.2).clamp(0.0, 1.0) as f32;

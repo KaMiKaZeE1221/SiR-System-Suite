@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4 - 2026-12-21
+
+- **Animations cover the whole suite.** The animation switches and speed now drive the System and Network pages too: hovers, switches, page and tab transitions, menus, dialogs and notices. Turning animations off stops them everywhere. "Dashboard & Summary" is now called **Page transitions**.
+- **One log for the whole suite.** The readable log now records System activity (ending tasks, priority and CPU changes, services, running new tasks, Network Control rules and the packet driver, and every notice) and Network activity (targets added or removed, a target that stops responding or comes back, latency alerts, pausing). With **Advanced logging** on it also records page changes and Network settings changes.
+- **Sensor Selection groups start closed** and the suite remembers which ones you open.
+- **Cache that means something.** The old app-cache folder is no longer used, which is why its size was always 0. Settings → General → Performance & logs now lists every cache with its size and its own **Clear** button: process icons for the System pages, the saved sensor list that lets the dashboard fill in at start-up, and leftovers from the older Electron apps (browser cache and stale administrator scripts). **Clear All Cache** clears them all. First launch no longer copies the Electron leftovers from SiR Latency Monitor.
+
 ## 0.1.3 - 2026-12-21
 
 - **Settings → General** holds the settings that belong to the whole suite rather than one part: colour theme, temperature unit and animations; start-up, tray and Discord Rich Presence; performance, recovery and logging; backup and restore; updates and versions. Settings → Monitor keeps only what is about the dashboard, sensors, alerts, the overlay and sharing.
