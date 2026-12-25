@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.7 - 2026-12-25
+
+- **A new, simpler icon.** The busy "System Monitoring" badge is replaced by an orange **SiR** on a dark disc, in the same colours. Each size from 16 to 256 px is drawn on its own, so it stays sharp in the taskbar, the tray, the title bar and the installer. The tray now asks Windows for its own small size instead of shrinking the 32 px picture into a blur. Notifications and the web views use the new icon too.
+- **Tidier spacing across the settings pages.** Every card has the same gap above and below the line under its title, so controls no longer sit against it (Color Theme, Temperature Unit, Discord Rich Presence, Backup / Restore, Versions and the Network cards). Buttons after a row of switches (App Updates) get normal space again, the first card lines up with the tab bar, and the overlay status switch no longer draws a stray line.
+- Sensor Selection rows are more compact, and the collapse arrow, rename and reset buttons sit centred on their rows.
+- Buttons keep the same gap between their icon and label (the trash icon on **Clear All Cache** touched the text).
+- **Page titles line up on every page.** Dashboard, Fan Control and the Network pages now put their small heading and title on the same lines as the System and Settings pages, and the Network pages have that small heading too.
+
 ## 0.1.6 - 2026-12-21
 
 - **Discord shows SiR System Suite.** Rich Presence now reads "Playing SiR System Suite" instead of SiR System Monitor, the second line shows the suite's name and version, and the button links to the suite's GitHub page.

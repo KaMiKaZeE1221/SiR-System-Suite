@@ -62,7 +62,8 @@ impl App {
             let hf = fl(Face::Text, W::B700, 9.5, 0.07);
             self.kit.text(ui, Pos2::new(x1, y + h / 2.0), Align2::RIGHT_CENTER, &hint.to_uppercase(), &hf, p.dim);
         }
-        h + 6.0
+        // A little more room under the title in the suite, like the other settings cards.
+        if bus::embedded() { h + 16.0 } else { h + 6.0 }
     }
 
     fn note(&mut self, ui: &Ui, x0: f32, x1: f32, y: f32, text: &str, font: &Font, color: C, line: f32) -> f32 {

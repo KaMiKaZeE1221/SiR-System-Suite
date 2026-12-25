@@ -229,7 +229,7 @@ impl NativeMonitorApp {
                                 ui.add_space(18.0);
                                 if query.is_empty() {
                                     chosen = tab_bar(ui, &theme, page, current, width);
-                                    ui.add_space(16.0);
+                                    ui.add_space(22.0);
                                 } else {
                                     ui.label(RichText::new(format!("Settings matching \u{201c}{}\u{201d}", self.settings_search.trim())).font(Theme::fixed_semibold(13.0)).color(theme.muted));
                                     ui.add_space(12.0);
@@ -303,10 +303,12 @@ impl NativeMonitorApp {
                     ui.label(RichText::new(*title).font(Theme::fixed_bold(14.0)).color(theme.text));
                     ui.add_space(-6.0);
                     ui.add(egui::Label::new(RichText::new(section_description(title)).font(egui::FontId::new(12.5, egui::FontFamily::Name("regular".into()))).color(theme.muted)).wrap());
-                    let y = ui.cursor().top() + 4.0;
+                    // Hairline halfway between the description and the content, with the
+                    // same gap above and below it (the item spacing is already 10).
+                    let y = ui.cursor().top() + 3.0;
                     let left = ui.min_rect().left();
                     ui.painter().line_segment([Pos2::new(left, y), Pos2::new(left + inner, y)], Stroke::new(1.0, theme.outline));
-                    ui.add_space(8.0);
+                    ui.add_space(16.0);
                     self.section_content(ui, theme, title);
                 });
             bottoms[column] = response.response.rect.bottom() + gap;

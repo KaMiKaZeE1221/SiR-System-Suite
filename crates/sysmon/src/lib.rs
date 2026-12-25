@@ -653,7 +653,8 @@ impl NativeMonitorApp {
             });
         }
 
-        let logo = window_icon().map(|icon| {
+        // The navigation mark is 34 px; the 64 px frame keeps it sharp up to 175 % scaling.
+        let logo = icon_frame(64).map(|icon| {
             let image = egui::ColorImage::from_rgba_unmultiplied(
                 [icon.width as usize, icon.height as usize],
                 &icon.rgba,
@@ -1884,7 +1885,7 @@ impl NativeMonitorApp {
             return;
         }
         egui::Panel::top("sir-header")
-            .exact_size(78.0)
+            .exact_size(93.0)
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(self.theme.bg))
             .show(ui, |ui| self.header(ui));
@@ -1985,7 +1986,13 @@ fn create_tray(ctx: &egui::Context, sender: Sender<UiEvent>) -> Option<TrayHandl
     menu.append(&overlay).ok()?;
     menu.append(&PredefinedMenuItem::separator()).ok()?;
     menu.append(&quit).ok()?;
-    let icon = Icon::from_resource(1, Some((32, 32))).ok();
+    // Ask for the tray's own size (16 px at 100 %, 24 at 150 %...), so Windows picks the
+    // frame drawn for it instead of shrinking a bigger one into a blur.
+    let small = unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+        GetSystemMetrics(SM_CXSMICON).max(16) as u32
+    };
+    let icon = Icon::from_resource(1, Some((small, small))).ok();
     let mut builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         // Left click does nothing; double-click opens the app and right click shows the menu.
@@ -2077,19 +2084,27 @@ fn sensor_host_directory() -> Option<PathBuf> {
 }
 
 fn window_icon() -> Option<egui::IconData> {
-    // The 256px PNG frame inside the bundled .ico is enough for the title bar and taskbar.
-    let bytes = include_bytes!("../assets/SiR_SM_Circle.ico");
+    icon_frame(256)
+}
+
+/// The PNG frame of the bundled .ico closest to `want` px (at least that size when one is).
+fn icon_frame(want: u32) -> Option<egui::IconData> {
+    let bytes = include_bytes!("../assets/suite.ico");
     let count = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
     (0..count)
         .filter_map(|index| {
             let entry = 6 + index * 16;
+            // A width byte of 0 means 256 px.
+            let side = match bytes[entry] { 0 => 256, side => side as u32 };
             let size = u32::from_le_bytes(bytes[entry + 8..entry + 12].try_into().ok()?) as usize;
             let offset =
                 u32::from_le_bytes(bytes[entry + 12..entry + 16].try_into().ok()?) as usize;
-            bytes.get(offset..offset + size)
+            let png = bytes.get(offset..offset + size)?;
+            png.starts_with(b"\x89PNG").then_some((side, png))
         })
-        .find(|image| image.starts_with(b"\x89PNG"))
-        .and_then(|png| eframe::icon_data::from_png_bytes(png).ok())
+        // The smallest frame that is big enough, else the biggest there is.
+        .min_by_key(|(side, _)| if *side >= want { (0, *side) } else { (1, u32::MAX - *side) })
+        .and_then(|(_, png)| eframe::icon_data::from_png_bytes(png).ok())
 }
 
 pub fn standalone_main() -> eframe::Result {

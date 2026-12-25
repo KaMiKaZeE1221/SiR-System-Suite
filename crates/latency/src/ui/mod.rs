@@ -788,15 +788,18 @@ impl App {
     fn topbar(&mut self, ui: &mut Ui, rect: Rect, embedded: bool) {
         let ctx = ui.ctx().clone();
         let p = self.kit.pal.clone();
-        ui.painter().rect_filled(rect, 0.0, p.bg.fade(0.72).c32());
-        self.kit.hline(ui, rect.left(), rect.right(), rect.bottom() - 1.0);
         if embedded {
-            let cy = rect.center().y;
+            // In the suite there is no bar: the live status and pause button sit on
+            // the eyebrow line, where the other pages show theirs.
+            let _ = &p;
+            let cy = rect.top() + EYEBROW_Y;
             let pause_r = Rect::from_center_size(Pos2::new(rect.right() - 18.0 - 15.0, cy), Vec2::splat(30.0));
             self.topbar_actions(ui, &ctx, pause_r, cy);
             return;
         }
 
+        ui.painter().rect_filled(rect, 0.0, p.bg.fade(0.72).c32());
+        self.kit.hline(ui, rect.left(), rect.right(), rect.bottom() - 1.0);
         // Drag region first, so buttons painted later win the hit test.
         let drag = ui.interact(rect, Id::new("topbar-drag"), Sense::click_and_drag());
         if drag.double_clicked() {
@@ -1373,7 +1376,8 @@ impl App {
         theme::apply_visuals(&ctx, &self.kit.pal);
         let full = ui.max_rect();
         self.paint_background(ui, full);
-        let top = Rect::from_min_max(full.min, Pos2::new(full.right(), full.top() + 50.0));
+        // Lines the page title up with the Monitor, System and Settings pages.
+        let top = Rect::from_min_max(full.min, Pos2::new(full.right(), full.top() + 21.0));
         let main = Rect::from_min_max(Pos2::new(full.left(), top.bottom()), full.max);
         if self.view == View::Settings {
             // The suite draws the settings heading and tabs above this page.
@@ -1512,6 +1516,17 @@ impl App {
         let x = content.left();
         let y = content.top();
         let h1 = fl(Face::Display, W::S650, 25.0, -0.028);
+        if bus::embedded() {
+            // The small accent line above the title on every suite page.
+            let eyebrow = match title {
+                "Overview" => "NETWORK LATENCY",
+                "Targets" => "PROBE TARGETS",
+                "Logging" => "PROBE LOGGING",
+                _ => "",
+            };
+            let ef = fl(Face::Text, W::B700, 9.5, 0.14);
+            self.kit.text(ui, Pos2::new(x, y - 14.6), Align2::LEFT_CENTER, eyebrow, &ef, p.accent);
+        }
         self.kit.text(ui, Pos2::new(x, y + 28.75 / 2.0), Align2::LEFT_CENTER, title, &h1, p.text);
         let sub_font = f(Face::Text, W::R400, 12.5);
         let wrap = (content.width() - actions_w - if actions_w > 0.0 { 20.0 } else { 0.0 }).min(max_sub);
@@ -1534,6 +1549,9 @@ impl App {
         out
     }
 }
+
+/// Centre of the eyebrow line below the top of the suite's page area.
+const EYEBROW_Y: f32 = 34.0;
 
 pub fn lh(size: f32) -> f32 {
     size * 1.45

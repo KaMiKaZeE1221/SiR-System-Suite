@@ -20,6 +20,8 @@ use crate::theme::{Theme, icon};
 
 thread_local! {
     static SUITE_STYLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Bottom of the last flat switch row, so the next one can join it without a gap.
+    static LAST_SWITCH_BOTTOM: std::cell::Cell<f32> = const { std::cell::Cell::new(f32::NAN) };
 }
 
 /// While on, the widgets are drawn the way the System and Network settings draw
@@ -339,6 +341,8 @@ pub enum CardStyle {
     Plain,
     /// `.animation-master-row`: accent border and tint.
     Highlight,
+    /// A switch set into another control (no row hairline in the suite style).
+    Inline,
 }
 
 /// A label + switch "card" (`.settings-switch-row`, `.settings-switch-grid .checkbox-label`).
@@ -372,10 +376,12 @@ pub fn paint_switch_card(
         if enabled && response.hovered() {
             ui.painter().rect_filled(rect, 6.0, theme.text.gamma_multiply(0.03));
         }
-        ui.painter().line_segment(
-            [Pos2::new(rect.left(), rect.bottom() - 0.5), Pos2::new(rect.right(), rect.bottom() - 0.5)],
-            Stroke::new(1.0, theme.outline),
-        );
+        if style != CardStyle::Inline {
+            ui.painter().line_segment(
+                [Pos2::new(rect.left(), rect.bottom() - 0.5), Pos2::new(rect.right(), rect.bottom() - 0.5)],
+                Stroke::new(1.0, theme.outline),
+            );
+        }
         let text_color = theme.text.gamma_multiply(alpha);
         let galley = galley(ui, label, regular(theme, 12.5), text_color, rect.width() - 34.0 - 16.0);
         ui.painter().galley(Pos2::new(rect.left() + 2.0, rect.center().y - galley.size().y / 2.0), galley, text_color);
@@ -460,16 +466,31 @@ pub fn switch_row_styled(
     enabled: bool,
     style: CardStyle,
 ) -> bool {
+    join_switch_rows(ui);
     let width = ui.available_width();
     let height = switch_card_height(ui, theme, label, width);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let id = ui.scope_id().with(("switch-row", label));
     let changed = paint_switch_card(ui, theme, rect, label, on, enabled, style, id).changed();
-    if suite_style() {
-        // Flat rows follow each other without a gap, like the System settings rows.
-        ui.add_space(-ui.spacing().item_spacing.y);
-    }
+    mark_switch_bottom(rect.bottom());
     changed
+}
+
+/// Suite style: flat switch rows follow each other without a gap, like the System
+/// settings rows; anything else after a row keeps the normal spacing.
+fn join_switch_rows(ui: &mut Ui) {
+    if !suite_style() {
+        return;
+    }
+    let spacing = ui.spacing().item_spacing.y;
+    let last = LAST_SWITCH_BOTTOM.with(|cell| cell.get());
+    if (ui.cursor().top() - spacing - last).abs() < 0.5 {
+        ui.add_space(-spacing);
+    }
+}
+
+fn mark_switch_bottom(bottom: f32) {
+    LAST_SWITCH_BOTTOM.with(|cell| cell.set(bottom));
 }
 
 /// Number of grid columns for `repeat(auto-fit, minmax(min, 1fr))`.
@@ -495,6 +516,7 @@ pub fn switch_grid(
         "switch-grid",
         items.first().map(|(label, _)| *label).unwrap_or(""),
     ));
+    join_switch_rows(ui);
     let previous = ui.spacing().item_spacing.y;
     // Suite style: rows sit directly on each other, so lay the whole grid out in one block.
     let heights: Vec<f32> = items
@@ -541,6 +563,9 @@ pub fn switch_grid(
     }
     if block.is_none() {
         ui.add_space(previous - gap);
+    }
+    if let Some(block) = block {
+        mark_switch_bottom(block.bottom());
     }
     toggled
 }
@@ -646,13 +671,16 @@ pub fn paint_button(
         let font = medium(theme, 12.0);
         let color = text_color.gamma_multiply(alpha);
         let label_galley = galley(ui, label, font, color, rect.width() - 16.0);
+        let glyph = glyph.trim();
         let icon_galley = (!glyph.is_empty()).then(|| {
             ui.painter()
                 .layout_no_wrap(glyph.to_owned(), icon_font(theme, 12.0), color)
         });
+        // The same 7 px between every button's icon and its label.
+        let icon_gap = if label.is_empty() { 0.0 } else { 7.0 };
         let icon_width = icon_galley
             .as_ref()
-            .map(|galley| galley.size().x)
+            .map(|galley| galley.size().x + icon_gap)
             .unwrap_or(0.0);
         let total = icon_width + label_galley.size().x;
         let mut x = rect.center().x - total / 2.0;

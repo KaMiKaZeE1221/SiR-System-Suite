@@ -1,6 +1,6 @@
 [package]
 name = "sir-system-suite"
-version = "0.1.6"
+version = "0.1.7"
 description = "SiR System Suite: system monitor, task manager and latency monitor in one app"
 authors = ["SiR_KaMiKaZeE"]
 license = "GPL-3.0-only"

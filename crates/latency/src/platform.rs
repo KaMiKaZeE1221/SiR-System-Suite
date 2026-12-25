@@ -148,7 +148,7 @@ pub fn register_app_id() {
 /// The PNG icon written next to the data folder for the notification registration.
 #[cfg(windows)]
 fn icon_file() -> Option<std::path::PathBuf> {
-    let path = crate::core::user_data_dir().join("notification-icon.png");
+    let path = crate::core::user_data_dir().join("notification-icon-sir.png");
     if !path.is_file() {
         std::fs::create_dir_all(path.parent()?).ok()?;
         std::fs::write(&path, include_bytes!("../assets/icon.png")).ok()?;

@@ -33,7 +33,8 @@ impl NativeMonitorApp {
         let rect = ui.max_rect();
         // Inside the suite the logo is in the navigation, and the page title starts at
         // the same left edge as the titles of every other page.
-        let center_y = rect.center().y + 6.0;
+        // Eyebrow 34 px and title 64 px below the top, the same lines as every other page.
+        let center_y = rect.top() + 60.0;
         let x = rect.left() + 34.0;
 
         let summary = self.settings.summary_mode;
@@ -44,8 +45,8 @@ impl NativeMonitorApp {
         let settings_open = self.settings.settings_open;
 
         let buttons_rect = Rect::from_min_max(
-            Pos2::new(rect.left() + 420.0, rect.top()),
-            Pos2::new(rect.right() - 20.0, rect.bottom()),
+            Pos2::new(rect.left() + 420.0, center_y + 4.0 - 22.0),
+            Pos2::new(rect.right() - 20.0, center_y + 4.0 + 22.0),
         );
         let mut clicked = None;
         let buttons = ui.scope_builder(egui::UiBuilder::new().max_rect(buttons_rect), |ui| {

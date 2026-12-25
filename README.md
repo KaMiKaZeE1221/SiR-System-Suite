@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/icon.png" width="112" alt="SiR System Suite icon"></p>
+
 # SiR System Suite
 
 **One app that watches, explains and controls your Windows PC.** SiR System Suite brings SiR System Monitor, SiR Task Manager and SiR Latency Monitor together in a single native Windows app, written in Rust (eframe/egui). There is one window, one tray icon, one settings area, one log and one installer. Every feature of the three apps is kept.

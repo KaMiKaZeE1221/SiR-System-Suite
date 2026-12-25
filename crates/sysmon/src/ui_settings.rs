@@ -1224,7 +1224,7 @@ impl NativeMonitorApp {
                 "Enabled",
                 &mut enabled,
                 true,
-                CardStyle::Plain,
+                CardStyle::Inline,
                 Id::unique("overlay-enabled-switch"),
             )
             .changed()
@@ -2291,7 +2291,8 @@ impl NativeMonitorApp {
                         changed = true;
                     }
                     let toggle = Rect::from_min_size(
-                        Pos2::new(row.right() - toggle_size, row.top()),
+                        // Centred on the header row, not on its top edge.
+                        Pos2::new(row.right() - toggle_size, row.center().y - toggle_size / 2.0),
                         Vec2::splat(toggle_size),
                     );
                     let toggle_response = ui.interact(
@@ -2431,7 +2432,7 @@ impl NativeMonitorApp {
                 label_width - 11.0 - 16.0 - 9.0 - 11.0,
             ));
             let label_height = (name_galley.size().y + 20.0).max(42.0);
-            let row_height = label_height + 20.0;
+            let row_height = label_height + 8.0;
             let (row, _) = ui.allocate_exact_size(Vec2::new(width, row_height), Sense::hover());
             row_rects.push((id.clone(), row));
             let row_response =
@@ -2551,7 +2552,7 @@ impl NativeMonitorApp {
             x = overlay_rect.right() + 8.0;
             // Rename and reset buttons.
             let rename_rect = Rect::from_min_size(
-                Pos2::new(x, overlay_rect.top() + 4.0),
+                Pos2::new(x, overlay_rect.center().y - 12.0),
                 Vec2::new(rename_width, 24.0),
             );
             if small_square(
@@ -2569,7 +2570,7 @@ impl NativeMonitorApp {
             }
             let renamed = name != original;
             let reset_rect = Rect::from_min_size(
-                Pos2::new(rename_rect.right() + 8.0, overlay_rect.top() + 4.0),
+                Pos2::new(rename_rect.right() + 8.0, overlay_rect.center().y - 12.0),
                 Vec2::new(small, 24.0),
             );
             if small_square(
