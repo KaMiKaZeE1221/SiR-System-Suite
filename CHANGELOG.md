@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8 - 2026-12-26
+
+- **The GPU row in the Performance sidebar shows live core usage** (for example 77%) like the CPU, memory and disk rows, instead of the word "Ready". It shows a dash until the first reading arrives.
+
 ## 0.1.7 - 2026-12-25
 
 - **A new, simpler icon.** The busy "System Monitoring" badge is replaced by an orange **SiR** on a dark disc, in the same colours. Each size from 16 to 256 px is drawn on its own, so it stays sharp in the taskbar, the tray, the title bar and the installer. The tray now asks Windows for its own small size instead of shrinking the 32 px picture into a blur. Notifications and the web views use the new icon too.
