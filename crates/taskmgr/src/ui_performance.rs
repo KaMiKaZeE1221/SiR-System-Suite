@@ -123,7 +123,11 @@ impl PulseApp {
                 key: format!("gpu-{index}"),
                 title: format!("GPU {index}"),
                 subtitle: if gpu.name.is_empty() { "Graphics adapter".into() } else { gpu.name.clone() },
-                value: "Ready".into(),
+                // Live core usage, like the main GPU panel; a dash until the first reading.
+                value: {
+                    let metrics = self.gpu_view(index);
+                    if metrics.available { format!("{}%", to_fixed(metrics.utilization, 0)) } else { "—".into() }
+                },
                 swatch: theme::BLUE,
             });
         }
