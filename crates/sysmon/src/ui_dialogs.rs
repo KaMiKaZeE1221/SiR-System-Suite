@@ -4,8 +4,12 @@ use eframe::egui::{self, Align2, Color32, Pos2, RichText, Sense, Stroke, StrokeK
 
 use crate::{
     CollectorJob, Dialog, NativeMonitorApp, platform,
+    suite::SuitePage,
     theme::{self, Theme, icon},
 };
+
+/// A button in the Setup Guide that opens a settings tab: label, page, tab key.
+type Shortcut = (&'static str, SuitePage, &'static str);
 
 const GUIDE: &[(&str, &str, &[&str])] = &[
     (
@@ -13,9 +17,9 @@ const GUIDE: &[(&str, &str, &[&str])] = &[
         "1) Choose Sensor Providers",
         &[
             "**Built-in Sensors** provides CPU load, memory, drives, network and FPS telemetry without another monitoring app.",
-            "**Enhanced Hardware Sensors** adds supported GPU, temperature, clock, power, voltage, and fan readings.",
-            "Enable it in **Settings → Monitor → Sensors → Sensor Sources**. Most enhanced readings need administrator rights and the PawnIO driver.",
-            "If several sources expose similar sensors, keep one preferred source first to avoid duplicate categories while building your layout.",
+            "**Enhanced Hardware Sensors** adds supported GPU, temperature, clock, power, voltage, and fan readings. Most enhanced readings need administrator rights and the PawnIO driver.",
+            "Both are in **Settings → Monitor → Sensors → Sensor Sources**, along with the optional RTSS / MSI, AIDA64 and HWiNFO sources.",
+            "If several sources expose similar sensors, keep one preferred source to avoid duplicate categories while building your layout.",
         ],
     ),
     (
@@ -23,19 +27,20 @@ const GUIDE: &[(&str, &str, &[&str])] = &[
         "2) Optional Provider Details",
         &[
             "**Built-in Sensors** automatically detects AMD, NVIDIA, and Intel adapters for native **FPS** and **Frame Time** through the bundled PresentMon collector.",
-            "**RTSS, AIDA64 and HWiNFO** shared-memory sources are not part of the native build yet.",
             "**Enhanced access** depends on hardware, firmware, Windows security settings, and permissions.",
-            "**If values look stale:** wait a few refresh cycles, then restart SiR so the sensor host reinitializes.",
+            "**Refresh Rate** and **Ping Host** are on the same Sensors tab.",
+            "**If values look stale:** wait a few refresh cycles, then restart the suite so the sensor host reinitializes.",
         ],
     ),
     (
         icon::GRID_1X2_FILL,
         "3) Build Your Layout",
         &[
-            "Use **Visible Sensors** to show/hide whole groups (FPS, CPU, GPU, Memory, PSU, Fans, Network, Ping, Drives, Other).",
-            "Use **Sensor Selection** for per-sensor visibility, ordering and renaming.",
+            "Use **Visible Sensors** (Settings → Monitor → Sensors) to show or hide whole groups: FPS, CPU, GPU, Memory, PSU, Fans, Network, Ping, Drives, App and Other.",
+            "Use **Sensor Selection** on the same tab for per-sensor visibility, ordering and renaming.",
+            "Card sizes, fonts, colours and styles are in **Settings → Monitor → Dashboard**.",
             "Drag a card by its title to reorder it, and drag the corner grip to resize it. Sizes snap to a fine 8 px grid (the Web Monitor uses the same grid), and cards locked together resize as one.",
-            "Use **Summary Mode** for a session overview with minimum, average and maximum values.",
+            "Use **Summary Mode** in the Dashboard header for a session overview with minimum, average and maximum values.",
             "Right-click a sensor row to rename it, graph it, add it to the overlay or set an alert.",
         ],
     ),
@@ -43,17 +48,17 @@ const GUIDE: &[(&str, &str, &[&str])] = &[
         icon::PC_DISPLAY_HORIZONTAL,
         "4) Overlay Setup",
         &[
-            "Enable the overlay in **Appearance → On-Screen Overlay** or with the header button.",
-            "Configure style, position, font size, colors, and background opacity.",
+            "Turn the overlay on in **Settings → Monitor → Overlay**, or with the **Overlay** button in the Dashboard header.",
+            "Configure style, position, font size, colors, and background opacity on the same tab.",
             "Set a global **Toggle Hotkey** to quickly show/hide the overlay in games or on the desktop.",
-            "Unlock the overlay to drag it anywhere; it remembers the custom position.",
+            "Turn on **Unlock drag** to move the overlay anywhere; it remembers the custom position.",
         ],
     ),
     (
         icon::GLOBE,
         "5) Web Monitor & Sharing",
         &[
-            "Enable **Web Monitor** in Connectivity, then open the provided URL.",
+            "Enable **Browser View** in **Settings → Monitor → Web & profiles**, then open the provided URL (or use **Open in Browser**).",
             "Local-only access listens on **127.0.0.1**. Allowing other devices listens on **0.0.0.0**, which can also expose the port beyond your LAN if firewall or router rules allow it.",
             "If remote devices cannot connect, check Windows Firewall inbound rules for the selected port.",
             "Use an access token when sharing on a network you do not fully control.",
@@ -63,8 +68,8 @@ const GUIDE: &[(&str, &str, &[&str])] = &[
         icon::CLOUD_ARROW_DOWN_FILL,
         "6) Update & Startup Controls",
         &[
-            "Use **Auto-check for updates on startup** to check GitHub releases each launch.",
-            "**Startup Delay** is usually unnecessary, but can help slow logins.",
+            "**Auto-check for updates on startup** is in **Settings → General → Updates & about**, next to the manual update check.",
+            "Start with Windows, close to tray, **Startup Delay** and Discord Rich Presence are in **Settings → General → Start-up & tray**.",
             "After changing startup/tray behavior, do one full restart to confirm the launch behavior.",
         ],
     ),
@@ -73,10 +78,11 @@ const GUIDE: &[(&str, &str, &[&str])] = &[
         "7) Troubleshooting Missing/Stale Sensors",
         &[
             "Enable **Enhanced Hardware Sensors** for supported temperatures, clocks, power, voltage, and fans.",
-            "For native FPS/Frame Time issues, run SiR as administrator and make sure the game is actively presenting frames.",
+            "For native FPS/Frame Time issues, run the suite as administrator and make sure the game is actively presenting frames.",
             "If a single group is empty, verify that group is enabled in **Visible Sensors** and not filtered out in **Sensor Selection**.",
             "If only Ping looks wrong, verify the configured Ping Host and wait for several samples before judging min/avg/max.",
-            "Use **Diagnostics** to build a support report.",
+            "The **Diagnostics** button in the Dashboard header builds a support report.",
+            "Turn on **Advanced logging** in **Settings → General → Performance & logs** and open the logs folder when reporting a problem.",
         ],
     ),
     (
@@ -87,9 +93,30 @@ const GUIDE: &[(&str, &str, &[&str])] = &[
             "CPU/GPU/FPS/Ping groups show changing values (not static zeros).",
             "Overlay toggle and hotkey both work as expected.",
             "Web monitor opens and displays live updates.",
-            "Settings exported successfully as a recovery point.",
+            "Settings exported in **Settings → General → Backup** as a recovery point.",
         ],
     ),
+];
+
+/// Shortcut buttons under each Setup Guide section (same order as GUIDE).
+const GUIDE_SHORTCUTS: &[&[Shortcut]] = &[
+    &[("Sensor Sources", SuitePage::MonitorSettings, "sensors")],
+    &[("Sensors tab", SuitePage::MonitorSettings, "sensors")],
+    &[("Visible Sensors", SuitePage::MonitorSettings, "sensors"), ("Dashboard settings", SuitePage::MonitorSettings, "dashboard")],
+    &[("Overlay settings", SuitePage::MonitorSettings, "overlay")],
+    &[("Web Monitor", SuitePage::MonitorSettings, "sharing")],
+    &[("Updates", SuitePage::GeneralSettings, "about"), ("Start-up & tray", SuitePage::GeneralSettings, "startup")],
+    &[("Sensors tab", SuitePage::MonitorSettings, "sensors"), ("Logging", SuitePage::GeneralSettings, "performance")],
+    &[("Backup", SuitePage::GeneralSettings, "backup")],
+];
+
+/// The row of shortcuts at the top of the Setup Guide.
+const GUIDE_QUICK: &[Shortcut] = &[
+    ("Sensor Sources", SuitePage::MonitorSettings, "sensors"),
+    ("Dashboard", SuitePage::MonitorSettings, "dashboard"),
+    ("Overlay", SuitePage::MonitorSettings, "overlay"),
+    ("Web Monitor", SuitePage::MonitorSettings, "sharing"),
+    ("Backup", SuitePage::GeneralSettings, "backup"),
 ];
 
 /// In-depth Fan Control walkthrough, shown when Fan Control is opened.
@@ -675,8 +702,8 @@ impl NativeMonitorApp {
             (
                 "Setup Guide",
                 &[
-                    "**Quick start:** keep Built-in Sensors enabled, optionally enable Enhanced Hardware Sensors, then fine-tune with Sensor Selection and Overlay Settings.",
-                    "**Recommended setup order:** launch SiR -> verify built-in groups -> optionally enable enhanced sensors -> tune overlay/web monitor -> save a backup export.",
+                    "**Quick start:** keep Built-in Sensors enabled, optionally enable Enhanced Hardware Sensors, then fine-tune with Sensor Selection and the overlay. The buttons below open each settings tab.",
+                    "**Recommended setup order:** verify the built-in groups → optionally enable enhanced sensors → tune the overlay and Web Monitor → save a backup in Settings → General → Backup.",
                 ][..],
                 GUIDE,
                 "Don't show this again on startup",
@@ -687,6 +714,7 @@ impl NativeMonitorApp {
         let width = (screen.width() - 80.0).clamp(320.0, 760.0);
         let height = (screen.height() - 60.0).clamp(240.0, 900.0);
         let mut close = false;
+        let mut go_to: Option<Shortcut> = None;
         let response = crate::motion::modal(ctx, egui::Id::unique(if fan { "fan-guide" } else { "setup-guide" }), &theme.motion, self.modal_frame(), Color32::from_black_alpha(150), |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -708,6 +736,18 @@ impl NativeMonitorApp {
                             theme::frame_highlight(&theme).show(ui, |ui| {
                                 ui.set_width(width - 66.0);
                                 ui.add(egui::Label::new(rich_job(text, Theme::fixed_bold(18.5), Theme::fixed_bold(18.5), theme.text, width - 66.0)).wrap());
+                            });
+                        }
+                        if !fan {
+                            // Jump straight to the settings the guide talks about.
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                                ui.label(RichText::new("Go to:").font(Theme::fixed_bold(14.0)).color(theme.muted));
+                                for shortcut in GUIDE_QUICK {
+                                    if theme::small_button(ui, &theme, icon::BOX_ARROW_UP_RIGHT, shortcut.0, false).clicked() {
+                                        go_to = Some(*shortcut);
+                                    }
+                                }
                             });
                         }
                         for (index, (glyph, title, items)) in sections.iter().enumerate() {
@@ -746,6 +786,18 @@ impl NativeMonitorApp {
                                                     ui.add(egui::Label::new(rich_job(item, Theme::fixed_semibold(15.0), Theme::fixed_bold(15.0), theme.text, width - 100.0)).wrap());
                                                 });
                                             }
+                                            let shortcuts = if fan { &[][..] } else { GUIDE_SHORTCUTS.get(index).copied().unwrap_or(&[]) };
+                                            if !shortcuts.is_empty() {
+                                                ui.add_space(4.0);
+                                                ui.horizontal_wrapped(|ui| {
+                                                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                                                    for shortcut in shortcuts {
+                                                        if theme::small_button(ui, &theme, icon::BOX_ARROW_UP_RIGHT, &format!("Open {}", shortcut.0), true).clicked() {
+                                                            go_to = Some(*shortcut);
+                                                        }
+                                                    }
+                                                });
+                                            }
                                         });
                                     }
                                 });
@@ -764,6 +816,11 @@ impl NativeMonitorApp {
             });
         if close || response.should_close() {
             self.dialog = None;
+        }
+        if let Some((_, page, tab)) = go_to {
+            self.dialog = None;
+            self.set_saved_tab(page, tab);
+            self.open_page(ctx, page);
         }
     }
 

@@ -1494,7 +1494,7 @@ impl NativeMonitorApp {
         // Footer note.
         ui.add_space(4.0);
         let width = ui.available_width();
-        let text = "Changes apply immediately. Choose overlay readings from Monitoring → Sensor Selection. Driver-level frame generation that requires exclusive fullscreen, including AFMF on Radeon RX 6000 hardware, can still be suspended by any desktop overlay.";
+        let text = "Changes apply immediately. Choose overlay readings in Settings → Monitor → Sensors → Sensor Selection (the Overlay box on each sensor). Driver-level frame generation that requires exclusive fullscreen, including AFMF on Radeon RX 6000 hardware, can still be suspended by any desktop overlay.";
         let galley = ui.painter().layout_job(kit::text_job(
             text,
             kit::regular(theme, 11.0),

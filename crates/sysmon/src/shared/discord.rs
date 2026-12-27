@@ -13,6 +13,8 @@ pub struct DiscordPresence {
     enabled: AtomicBool,
     connected: AtomicBool,
     last_error: Mutex<String>,
+    /// When the app started, so the elapsed time survives reconnects.
+    started: i64,
 }
 
 impl DiscordPresence {
@@ -22,6 +24,29 @@ impl DiscordPresence {
             enabled: AtomicBool::new(false),
             connected: AtomicBool::new(false),
             last_error: Mutex::new(String::new()),
+            started: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs() as i64)
+                .unwrap_or(0),
+        }
+    }
+
+    /// Called every few seconds from a background thread. While presence is on, it
+    /// connects when Discord starts after the app, and reconnects when Discord restarts.
+    pub fn maintain(&self) {
+        if !self.enabled.load(Ordering::Relaxed) {
+            return;
+        }
+        let alive = self.connected.load(Ordering::Relaxed)
+            && self
+                .client
+                .lock()
+                .ok()
+                .and_then(|mut stored| stored.as_mut().map(|client| self.send_activity(client).is_ok()))
+                .unwrap_or(false);
+        if !alive {
+            self.disconnect();
+            self.connect();
         }
     }
 
@@ -31,18 +56,43 @@ impl DiscordPresence {
             self.disconnect();
             return self.status();
         }
+        self.disconnect();
+        self.connect();
+        self.status()
+    }
+
+    fn connect(&self) {
         let mut client = DiscordIpcClient::new(DISCORD_CLIENT_ID);
+        match client.connect().and_then(|_| self.send_activity(&mut client)) {
+            Ok(()) => {
+                self.connected.store(true, Ordering::Relaxed);
+                if let Ok(mut error) = self.last_error.lock() {
+                    error.clear();
+                }
+                if let Ok(mut stored) = self.client.lock() {
+                    *stored = Some(client);
+                }
+            }
+            Err(error) => {
+                self.connected.store(false, Ordering::Relaxed);
+                if let Ok(mut stored_error) = self.last_error.lock() {
+                    *stored_error = error.to_string();
+                }
+            }
+        }
+    }
+
+    fn send_activity(
+        &self,
+        client: &mut DiscordIpcClient,
+    ) -> Result<(), discord_rich_presence::error::Error> {
         // Same presence as the Electron build: details, version line, elapsed time,
         // the app's artwork and a link to the project.
         let version = env!("CARGO_PKG_VERSION");
         let state = format!("SiR System Suite | v{version}");
         let small_text = format!("Version {version}");
-        let started = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_secs() as i64)
-            .unwrap_or(0);
-        match client.connect().and_then(|_| {
-            client.set_activity(
+        let started = self.started;
+        client.set_activity(
                 activity::Activity::new()
                     // Shown as "Playing SiR System Suite" instead of the Discord application's own name.
                     .name("SiR System Suite")
@@ -61,24 +111,6 @@ impl DiscordPresence {
                         "https://github.com/KaMiKaZeE1221/SiR-System-Suite",
                     )]),
             )
-        }) {
-            Ok(()) => {
-                self.connected.store(true, Ordering::Relaxed);
-                if let Ok(mut error) = self.last_error.lock() {
-                    error.clear();
-                }
-                if let Ok(mut stored) = self.client.lock() {
-                    *stored = Some(client);
-                }
-            }
-            Err(error) => {
-                self.connected.store(false, Ordering::Relaxed);
-                if let Ok(mut stored_error) = self.last_error.lock() {
-                    *stored_error = error.to_string();
-                }
-            }
-        }
-        self.status()
     }
 
     pub fn status(&self) -> Value {

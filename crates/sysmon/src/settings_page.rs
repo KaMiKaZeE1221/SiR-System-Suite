@@ -152,7 +152,7 @@ impl NativeMonitorApp {
         }
     }
 
-    fn set_saved_tab(&mut self, page: SuitePage, key: &str) {
+    pub(crate) fn set_saved_tab(&mut self, page: SuitePage, key: &str) {
         let slot = match page {
             SuitePage::GeneralSettings => &mut self.suite_state.general_tab,
             SuitePage::SystemSettings => &mut self.suite_state.system_tab,

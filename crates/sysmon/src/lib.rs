@@ -652,6 +652,18 @@ impl NativeMonitorApp {
                 discord.set_enabled(true);
             });
         }
+        {
+            // Keeps presence up: connects once Discord is running (it may start after the
+            // suite) and reconnects after Discord restarts. Stops when the app closes.
+            let discord = Arc::downgrade(&discord);
+            thread::spawn(move || loop {
+                thread::sleep(std::time::Duration::from_secs(15));
+                match discord.upgrade() {
+                    Some(discord) => discord.maintain(),
+                    None => break,
+                }
+            });
+        }
 
         // The navigation mark is 34 px; the 64 px frame keeps it sharp up to 175 % scaling.
         let logo = icon_frame(64).map(|icon| {

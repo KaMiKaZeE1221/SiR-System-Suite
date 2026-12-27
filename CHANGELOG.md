@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.9 - 2026-12-27
+
+- **Discord Rich Presence connects on its own.** If the suite starts before Discord, it now keeps trying every 15 seconds and shows your status as soon as Discord is running, without turning the setting off and on. It also reconnects by itself when Discord is restarted.
+- **The Setup Guide points to the right places.** Every step now names where its settings are in the suite (for example Settings → Monitor → Sensors → Sensor Sources, or Settings → General → Updates & about).
+- **Shortcut buttons in the Setup Guide.** A row of **Go to** buttons at the top, and an **Open …** button in each step, take you straight to that settings tab.
+- The overlay settings note now points to Sensor Selection in its new place.
+
 ## 0.1.8 - 2026-12-26
 
 - **The GPU row in the Performance sidebar shows live core usage** (for example 77%) like the CPU, memory and disk rows, instead of the word "Ready". It shows a dash until the first reading arrives.
