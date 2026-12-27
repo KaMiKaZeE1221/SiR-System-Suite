@@ -1494,7 +1494,7 @@ impl App {
             } else {
                 (30.0, 26.0, 44.0)
             };
-            let content = Rect::from_min_size(Pos2::new(origin.x + pad_x, origin.y + pad_top + 7.0 * (1.0 - e)), Vec2::new(if bus::embedded() && self.view == View::Settings { (width - pad_x * 2.0).clamp(200.0, 1240.0) } else { (width - pad_x * 2.0).max(200.0) }, 0.0));
+            let content = Rect::from_min_size(Pos2::new(origin.x + pad_x, origin.y + pad_top + 7.0 * (1.0 - e)), Vec2::new(if bus::embedded() && self.view == View::Settings { (width - pad_x * 2.0).max(200.0) } else { (width - pad_x * 2.0).max(200.0) }, 0.0));
             let mut view_ui = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(origin, Vec2::new(width, 100000.0))));
             if e < 1.0 {
                 view_ui.multiply_opacity(e);

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 - 2026-12-27
+
+- **New settings layout.** Every settings page (General, Monitor, System and Network) now lists its categories down the left, each with an icon, a title and a short description, and shows the chosen category's settings beside it. This replaces the row of tabs along the top.
+- **Settings resize with the window.** The settings beside the list are no longer held to a fixed width: they fill the space, and the General and Monitor cards use one, two or three columns as room allows.
+- **Network Control moved to Settings → Network**, next to the other network settings. It is no longer under Settings → System.
+
 ## 0.1.9 - 2026-12-27
 
 - **Discord Rich Presence connects on its own.** If the suite starts before Discord, it now keeps trying every 15 seconds and shows your status as soon as Discord is running, without turning the setting off and on. It also reconnects by itself when Discord is restarted.

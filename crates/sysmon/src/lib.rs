@@ -1849,20 +1849,32 @@ impl eframe::App for NativeMonitorApp {
             .frame(egui::Frame::new().fill(self.theme.header_bg))
             .show(ui, |ui| self.suite_nav(ui));
         match self.part {
-            suite::Part::Monitor => self.monitor_ui(ui),
+            suite::Part::Monitor => {
+                self.tasks.hosted_settings = false;
+                self.monitor_ui(ui)
+            }
             suite::Part::Tasks => {
+                self.tasks.hosted_settings = false;
                 if self.tasks.page == taskmgr::Page::Settings {
                     self.settings_heading_panel(ui, suite::SuitePage::SystemSettings);
                 }
                 ui.push_id("suite-tasks", |ui| self.tasks.draw_embedded(ui));
             }
             suite::Part::Latency => {
-                if self.latency.app.view() == latency::View::Settings {
+                let settings = self.latency.app.view() == latency::View::Settings;
+                if settings {
                     self.settings_heading_panel(ui, suite::SuitePage::NetworkSettings);
                 }
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::new())
-                    .show(ui, |ui| self.latency.app.draw_embedded(ui));
+                if settings && self.network_control_tab_open() {
+                    // Network Control belongs to the System part; its settings card is
+                    // shown here, under Settings → Network.
+                    ui.push_id("suite-tasks", |ui| self.tasks.draw_embedded_settings(ui, "Network Control"));
+                } else {
+                    self.tasks.hosted_settings = false;
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new())
+                        .show(ui, |ui| self.latency.app.draw_embedded(ui));
+                }
             }
         }
         // System Monitor dialogs, notices and the overlay belong to the whole suite.

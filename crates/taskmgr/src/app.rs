@@ -436,6 +436,8 @@ pub struct PulseApp {
     look_revision: u64,
     /// Inside the suite: the settings card the suite's tab bar chose (by card title).
     pub settings_tab: Option<String>,
+    /// The suite drew this part's settings inside another settings page last frame.
+    pub hosted_settings: bool,
 }
 
 impl PulseApp {
@@ -582,6 +584,7 @@ impl PulseApp {
             visible: true,
             look_revision: 0,
             settings_tab: None,
+            hosted_settings: false,
             backend,
             settings,
             behavior,

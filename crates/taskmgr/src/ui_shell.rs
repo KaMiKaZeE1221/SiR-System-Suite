@@ -62,6 +62,21 @@ impl PulseApp {
         self.toasts_layer(&ctx);
     }
 
+    /// Inside the suite: one settings card (by title) drawn as its own settings page,
+    /// such as Network Control under Settings → Network, whatever page this part shows.
+    pub fn draw_embedded_settings(&mut self, ui: &mut Ui, card: &str) {
+        if !self.hosted_settings {
+            // The same refresh opening the Settings page does.
+            self.refresh_driver_status();
+        }
+        let page = std::mem::replace(&mut self.page, Page::Settings);
+        let tab = self.settings_tab.replace(card.to_owned());
+        self.draw_embedded(ui);
+        self.page = page;
+        self.settings_tab = tab;
+        self.hosted_settings = true;
+    }
+
     fn apply_style(&self, ctx: &egui::Context) {
         let theme = &self.theme;
         let mut visuals = if theme.dark { egui::Visuals::dark() } else { egui::Visuals::light() };

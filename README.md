@@ -75,7 +75,7 @@ The Network pages come from **SiR Latency Monitor**. They probe the devices and 
 ## Settings: one place for everything
 
 - **General** covers the whole suite: colour theme and temperature unit, animations, start-up and tray, Discord, performance, logs and cache, backup and restore, and updates.
-- **Monitor**, **System** and **Network** hold each part's own settings, split into tabs.
+- **Monitor**, **System** and **Network** hold each part's own settings, split into tabs down the left. Network Control is set up under **Settings → Network → Network Control**, next to the other network settings.
 - One **backup** file holds the settings of all three parts. One **log** records sensor, system and network activity. The suite **updates itself** from GitHub releases, checking each installer's SHA-512 before running it.
 
 ![Settings](docs/screenshots/set-general.png)

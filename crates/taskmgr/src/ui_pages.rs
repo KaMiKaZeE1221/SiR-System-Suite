@@ -460,7 +460,8 @@ impl PulseApp {
             cards.retain(|card| card.title == tab.as_str());
         }
         let columns = if self.narrow() || embedded_tab.is_some() { 1 } else { 2 };
-        let width = if embedded_tab.is_some() { width.min(1240.0) } else { width };
+        // Inside the suite the card fills the space beside the settings tab list.
+        let width = width;
         let card_width = if columns == 2 { (width - 13.0) / 2.0 } else { width };
         let heights: Vec<f32> = cards.iter().map(|card| self.card_height(&painter, card, card_width)).collect();
         let mut row_heights = Vec::new();

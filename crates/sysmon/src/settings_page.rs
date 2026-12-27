@@ -22,6 +22,8 @@ pub(crate) struct Tab {
     pub key: &'static str,
     pub label: &'static str,
     pub glyph: &'static str,
+    /// One short line under the label in the vertical tab list.
+    pub desc: &'static str,
     /// The System Monitor sections a General or Monitor tab shows, in order.
     pub sections: &'static [&'static str],
 }
@@ -30,35 +32,39 @@ pub(crate) struct Tab {
 /// settings, but they change every page (theme, units, motion) or the suite's
 /// window and process (start-up, tray, logging, updates, backups).
 const GENERAL_TABS: &[Tab] = &[
-    Tab { key: "appearance", label: "Appearance", glyph: icon::PALETTE2, sections: &["Color Theme", "Temperature Unit", "Animations"] },
-    Tab { key: "startup", label: "Start-up & tray", glyph: icon::WINDOW_STACK, sections: &["Startup & Tray", "Discord Rich Presence"] },
-    Tab { key: "performance", label: "Performance & logs", glyph: icon::SPEEDOMETER2, sections: &["Performance", "Recovery & Logging"] },
-    Tab { key: "backup", label: "Backup", glyph: icon::SHIELD_CHECK, sections: &["Backup / Restore"] },
-    Tab { key: "about", label: "Updates & about", glyph: icon::INFO_CIRCLE, sections: &["App Updates", "Versions"] },
+    Tab { key: "appearance", label: "Appearance", desc: "Theme, units and animations", glyph: icon::PALETTE2, sections: &["Color Theme", "Temperature Unit", "Animations"] },
+    Tab { key: "startup", label: "Start-up & tray", desc: "Windows start-up, tray and Discord", glyph: icon::WINDOW_STACK, sections: &["Startup & Tray", "Discord Rich Presence"] },
+    Tab { key: "performance", label: "Performance & logs", desc: "Rendering, cache and logs", glyph: icon::SPEEDOMETER2, sections: &["Performance", "Recovery & Logging"] },
+    Tab { key: "backup", label: "Backup", desc: "Export and restore settings", glyph: icon::SHIELD_CHECK, sections: &["Backup / Restore"] },
+    Tab { key: "about", label: "Updates & about", desc: "Version and releases", glyph: icon::INFO_CIRCLE, sections: &["App Updates", "Versions"] },
 ];
 
 /// Settings of the Monitor pages only: the dashboard, overlay, sensors and sharing.
 const MONITOR_TABS: &[Tab] = &[
-    Tab { key: "dashboard", label: "Dashboard", glyph: icon::SPEEDOMETER2, sections: &["Layout", "Font Settings", "Style", "Custom Colors"] },
-    Tab { key: "sensors", label: "Sensors", glyph: icon::ACTIVITY, sections: &["Refresh Rate", "Sensor Sources", "Ping Host", "Visible Sensors", "Sensor Selection"] },
-    Tab { key: "alerts", label: "Alerts", glyph: icon::BELL_FILL, sections: &["Sensor Alerts"] },
-    Tab { key: "overlay", label: "Overlay", glyph: icon::DISPLAY, sections: &["On-Screen Overlay"] },
-    Tab { key: "sharing", label: "Web & profiles", glyph: icon::GLOBE, sections: &["Web Monitor", "Profiles"] },
+    Tab { key: "dashboard", label: "Dashboard", desc: "Card layout, fonts and colours", glyph: icon::SPEEDOMETER2, sections: &["Layout", "Font Settings", "Style", "Custom Colors"] },
+    Tab { key: "sensors", label: "Sensors", desc: "Sources, refresh and selection", glyph: icon::ACTIVITY, sections: &["Refresh Rate", "Sensor Sources", "Ping Host", "Visible Sensors", "Sensor Selection"] },
+    Tab { key: "alerts", label: "Alerts", desc: "Sensor threshold alerts", glyph: icon::BELL_FILL, sections: &["Sensor Alerts"] },
+    Tab { key: "overlay", label: "Overlay", desc: "Readings shown over games", glyph: icon::DISPLAY, sections: &["On-Screen Overlay"] },
+    Tab { key: "sharing", label: "Web & profiles", desc: "Browser view and saved setups", glyph: icon::GLOBE, sections: &["Web Monitor", "Profiles"] },
 ];
 
 const SYSTEM_TABS: &[Tab] = &[
-    Tab { key: "Appearance", label: "Appearance", glyph: icon::SLIDERS, sections: &[] },
-    Tab { key: "Behaviour", label: "Behaviour", glyph: icon::SPEEDOMETER2, sections: &[] },
-    Tab { key: "Windows Task Manager", label: "Windows Task Manager", glyph: icon::WINDOW_STACK, sections: &[] },
-    Tab { key: "Network Control", label: "Network Control", glyph: icon::SHIELD_CHECK, sections: &[] },
+    Tab { key: "Appearance", label: "Appearance", desc: "Text sizes on the System pages", glyph: icon::SLIDERS, sections: &[] },
+    Tab { key: "Behaviour", label: "Behaviour", desc: "Refresh speed and process lists", glyph: icon::SPEEDOMETER2, sections: &[] },
+    Tab { key: "Windows Task Manager", label: "Windows Task Manager", desc: "Open the suite with Ctrl+Shift+Esc", glyph: icon::WINDOW_STACK, sections: &[] },
 ];
 
 const NETWORK_TABS: &[Tab] = &[
-    Tab { key: "monitoring", label: "Probing", glyph: icon::ACTIVITY, sections: &[] },
-    Tab { key: "alerts", label: "Alerts", glyph: icon::BELL_FILL, sections: &[] },
-    Tab { key: "appearance", label: "Latency display", glyph: icon::PALETTE2, sections: &[] },
-    Tab { key: "web", label: "Web access", glyph: icon::GLOBE, sections: &[] },
+    Tab { key: "monitoring", label: "Probing", desc: "How targets are checked", glyph: icon::ACTIVITY, sections: &[] },
+    Tab { key: "alerts", label: "Alerts", desc: "Latency and packet-loss alerts", glyph: icon::BELL_FILL, sections: &[] },
+    Tab { key: "appearance", label: "Latency display", desc: "Summary cards and flat look", glyph: icon::PALETTE2, sections: &[] },
+    Tab { key: "web", label: "Web access", desc: "Latency page for other devices", glyph: icon::GLOBE, sections: &[] },
+    // Drawn by the System part (it owns Network Control), not the latency part.
+    Tab { key: NETWORK_CONTROL_TAB, label: "Network Control", desc: "Firewall, QoS and speed caps", glyph: icon::SHIELD_CHECK, sections: &[] },
 ];
+
+/// The Settings → Network tab that shows the System part's Network Control card.
+pub(crate) const NETWORK_CONTROL_TAB: &str = "Network Control";
 
 pub(crate) fn tabs(page: SuitePage) -> &'static [Tab] {
     match page {
@@ -73,11 +79,11 @@ fn heading(page: SuitePage) -> (&'static str, &'static str) {
     match page {
         SuitePage::SystemSettings => (
             "System",
-            "Process lists, refresh speed, the Windows Task Manager shortcut and Network Control.",
+            "Process lists, refresh speed and the Windows Task Manager shortcut.",
         ),
         SuitePage::NetworkSettings => (
             "Network",
-            "How latency targets are probed, when alerts fire, and remote access to the latency pages.",
+            "How latency targets are probed, when alerts fire, remote access to the latency pages, and Network Control.",
         ),
         SuitePage::GeneralSettings => (
             "General",
@@ -96,8 +102,48 @@ pub(crate) fn current_tab(saved: &str, page: SuitePage) -> &'static str {
     tabs.iter().find(|tab| tab.key == saved).unwrap_or(&tabs[0]).key
 }
 
-/// The tab strip: the same look as the Latency Monitor's settings tabs, which every
+/// Width of the vertical tab list on the left of every settings page.
+pub(crate) const TAB_LIST_WIDTH: f32 = 250.0;
+/// Gap between the tab list and the settings beside it.
+const TAB_LIST_GAP: f32 = 20.0;
+
+/// The vertical tab list: icon, label and a short description for each tab, the
+/// chosen one on a card with an accent bar, like SiR RGB Commander's settings.
+fn tab_list(ui: &mut Ui, theme: &Theme, page: SuitePage, current: &str) -> Option<&'static str> {
+    let width = TAB_LIST_WIDTH;
+    let mut chosen = None;
+    for tab in tabs(page) {
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 54.0), Sense::click());
+        ui.add_space(4.0);
+        let painter = ui.painter();
+        let active = tab.key == current;
+        let hovered = response.hovered();
+        if active {
+            painter.rect(rect, 10.0, theme.card, Stroke::new(1.0, theme.outline), StrokeKind::Inside);
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(rect.left() + 5.0, rect.top() + 14.0), Vec2::new(3.0, rect.height() - 28.0)),
+                2.0,
+                theme.accent,
+            );
+        } else if hovered {
+            painter.rect_filled(rect, 10.0, theme.text.gamma_multiply(0.05));
+        }
+        let icon_color = if active { theme.accent_light } else { theme.muted };
+        painter.text(Pos2::new(rect.left() + 28.0, rect.center().y), Align2::CENTER_CENTER, tab.glyph, Theme::fixed_icon(16.0), icon_color);
+        let x = rect.left() + 48.0;
+        let label_color = if active || hovered { theme.text } else { theme.text.gamma_multiply(0.86) };
+        painter.text(Pos2::new(x, rect.center().y - 8.0), Align2::LEFT_CENTER, tab.label, Theme::fixed_bold(13.5), label_color);
+        painter.text(Pos2::new(x, rect.center().y + 9.0), Align2::LEFT_CENTER, tab.desc, Theme::fixed_semibold(11.5), theme.muted);
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !active {
+            chosen = Some(tab.key);
+        }
+    }
+    chosen
+}
+
+/// The old horizontal tab strip: the same look as the Latency Monitor's settings tabs, which every
 /// settings page now uses.
+#[allow(dead_code)]
 fn tab_bar(ui: &mut Ui, theme: &Theme, page: SuitePage, current: &str, width: f32) -> Option<&'static str> {
     let font = Theme::fixed_semibold(13.0);
     let (bar, _) = ui.allocate_exact_size(Vec2::new(width, 46.0), Sense::hover());
@@ -164,6 +210,11 @@ impl NativeMonitorApp {
     }
 
     /// Hands the chosen tab of the System and Network settings pages to their parts.
+    /// True when Settings → Network shows its Network Control tab.
+    pub(crate) fn network_control_tab_open(&self) -> bool {
+        current_tab(&self.suite_state.network_tab, SuitePage::NetworkSettings) == NETWORK_CONTROL_TAB
+    }
+
     pub(crate) fn sync_settings_tabs(&mut self) {
         let system = current_tab(&self.suite_state.system_tab, SuitePage::SystemSettings);
         self.tasks.settings_tab = Some(system.to_owned());
@@ -189,10 +240,20 @@ impl NativeMonitorApp {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let width = ui.available_width().min(PAGE_MAX_WIDTH);
+                let _ = width;
                 page_heading(ui, &theme, page);
-                ui.add_space(18.0);
-                chosen = tab_bar(ui, &theme, page, current, width);
                 ui.add_space(4.0);
+            });
+        egui::Panel::left(("suite-settings-tabs", page as u8))
+            .exact_size(PAGE_SIDE + TAB_LIST_WIDTH)
+            .resizable(false)
+            .show_separator_line(false)
+            // The part's own page starts 14 px down, with the same 34 px side padding
+            // that then sits between the list and the cards.
+            .frame(egui::Frame::new().fill(theme.bg).inner_margin(egui::Margin { left: PAGE_SIDE as i8, right: 0, top: 18, bottom: 0 }))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                chosen = tab_list(ui, &theme, page, current);
             });
         if let Some(key) = chosen {
             self.set_saved_tab(page, key);
@@ -219,7 +280,8 @@ impl NativeMonitorApp {
                             .inner_margin(egui::Margin { left: PAGE_SIDE as i8, right: PAGE_SIDE as i8, top: 26, bottom: 40 })
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 0.0;
-                                let width = ui.available_width().min(PAGE_MAX_WIDTH);
+                                // Fills the window: the cards beside the tab list grow and shrink with it.
+                                let width = ui.available_width();
                                 ui.set_width(width);
                                 // Heading on the left, search on the right.
                                 let top = ui.cursor().top();
@@ -228,8 +290,26 @@ impl NativeMonitorApp {
                                 self.settings_search_box(ui, &theme, search);
                                 ui.add_space(18.0);
                                 if query.is_empty() {
-                                    chosen = tab_bar(ui, &theme, page, current, width);
-                                    ui.add_space(22.0);
+                                    ui.add_space(4.0);
+                                    let top = ui.cursor().min;
+                                    let mut list = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(top, Vec2::new(TAB_LIST_WIDTH, f32::INFINITY))).layout(egui::Layout::top_down(egui::Align::Min)));
+                                    list.spacing_mut().item_spacing.y = 0.0;
+                                    chosen = tab_list(&mut list, &theme, page, current);
+                                    let list_bottom = list.min_rect().bottom();
+                                    let cards_left = top.x + TAB_LIST_WIDTH + TAB_LIST_GAP + PAGE_SIDE - TAB_LIST_GAP;
+                                    let cards_width = width - (cards_left - top.x);
+                                    let mut cards = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(cards_left, top.y), Vec2::new(cards_width, f32::INFINITY))).layout(egui::Layout::top_down(egui::Align::Min)));
+                                    cards.spacing_mut().item_spacing.y = 0.0;
+                                    let sections: Vec<(&'static str, &'static str)> = tabs(page)
+                                        .iter()
+                                        .filter(|tab| tab.key == current)
+                                        .flat_map(|tab| tab.sections.iter())
+                                        .map(|title| (*title, ""))
+                                        .collect();
+                                    self.section_cards(&mut cards, &theme, &sections, cards_width);
+                                    let bottom = list_bottom.max(cards.min_rect().bottom());
+                                    ui.allocate_rect(Rect::from_min_max(top, Pos2::new(top.x + width, bottom)), Sense::hover());
+                                    return;
                                 } else {
                                     ui.label(RichText::new(format!("Settings matching \u{201c}{}\u{201d}", self.settings_search.trim())).font(Theme::fixed_semibold(13.0)).color(theme.muted));
                                     ui.add_space(12.0);
@@ -278,7 +358,8 @@ impl NativeMonitorApp {
     fn section_cards(&mut self, ui: &mut Ui, theme: &Theme, sections: &[(&'static str, &'static str)], width: f32) {
         crate::kit::set_suite_style(true);
         let gap = 14.0;
-        let columns = if width >= 900.0 && sections.len() > 1 { 2 } else { 1 };
+        // As many columns of at least 440 px as fit (up to 3), so the cards resize with the window.
+        let columns = (((width + gap) / (440.0 + gap)).floor() as usize).clamp(1, 3).min(sections.len().max(1));
         let column_width = (width - gap * (columns as f32 - 1.0)) / columns as f32;
         let origin = ui.cursor().min;
         let mut bottoms = vec![origin.y; columns];
