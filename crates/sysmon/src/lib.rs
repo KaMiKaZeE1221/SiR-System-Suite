@@ -601,7 +601,8 @@ impl NativeMonitorApp {
     ) -> Self {
         let settings_path = platform::config_dir().join("native-settings.json");
         let settings = Settings::load(&settings_path);
-        if settings.frame_cap.enabled {
+        // Also when it is off but a driver limit from an earlier run is still set.
+        if settings.frame_cap.enabled || framecap::leftover() {
             framecap::apply(&settings.frame_cap);
         }
 
@@ -1420,6 +1421,7 @@ impl NativeMonitorApp {
         self.collector.shutdown();
         self.tasks.shutdown();
         self.latency.shutdown();
+        framecap::shutdown();
         if let Some(watchdog) = &self.watchdog {
             watchdog.stop();
         }
@@ -2205,6 +2207,11 @@ pub fn standalone_main() -> eframe::Result {
 
     if has("--sir-quit") {
         platform::signal_existing_quit();
+        return Ok(());
+    }
+    if has("--sir-restore-driver-caps") {
+        // The uninstaller: puts the graphics driver's own frame limits back.
+        let _ = framecap::restore_all();
         return Ok(());
     }
     suite::prepare();

@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 pub use framecap::api_names;
+pub use framecap::driver::{leftover, restore_all, shutdown};
 pub use framecap::service::{DEFAULT_EXCLUDE, ServiceStatus};
 
 /// Limiter modes.
@@ -32,11 +33,15 @@ pub struct FrameCapSettings {
     pub apps: Vec<AppCap>,
     /// Programs never to cap, besides the built-in list.
     pub exclude: Vec<String>,
+    /// Cap games with an anti-cheat through the graphics driver.
+    pub driver_caps: bool,
+    /// Programs always capped by the graphics driver.
+    pub driver_apps: Vec<String>,
 }
 
 impl Default for FrameCapSettings {
     fn default() -> Self {
-        Self { enabled: false, fps: 141.0, mode: "async".into(), scanline: 0, apps: Vec::new(), exclude: Vec::new() }
+        Self { enabled: false, fps: 141.0, mode: "async".into(), scanline: 0, apps: Vec::new(), exclude: Vec::new(), driver_caps: true, driver_apps: Vec::new() }
     }
 }
 
@@ -52,8 +57,10 @@ impl FrameCapSettings {
             app.fps = clamp_fps(app.fps);
         }
         self.apps.retain(|app| !app.exe.is_empty());
-        self.exclude = self.exclude.iter().map(|name| name.trim().to_lowercase()).filter(|name| !name.is_empty()).collect();
-        self.exclude.dedup();
+        for list in [&mut self.exclude, &mut self.driver_apps] {
+            *list = list.iter().map(|name| name.trim().to_lowercase()).filter(|name| !name.is_empty()).collect();
+            list.dedup();
+        }
     }
 }
 
@@ -79,6 +86,8 @@ pub fn apply(settings: &FrameCapSettings) {
         scanline: settings.scanline,
         apps: settings.apps.iter().map(|app| (app.exe.to_lowercase(), milli(app.fps))).collect(),
         exclude: settings.exclude.clone(),
+        driver_caps: settings.driver_caps,
+        driver_apps: settings.driver_apps.clone(),
         source_dir,
         version: env!("CARGO_PKG_VERSION").to_owned(),
     });

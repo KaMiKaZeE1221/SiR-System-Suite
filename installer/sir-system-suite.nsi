@@ -209,6 +209,9 @@ SectionEnd
 
 Section "Uninstall"
   !insertmacro CLOSE_RUNNING_APP
+  ; Put back any frame limit SiR set in the graphics driver.
+  IfFileExists "$INSTDIR\${EXENAME}" 0 +2
+    ExecWait '"$INSTDIR\${EXENAME}" --sir-restore-driver-caps'
   File "/oname=$PLUGINSDIR\uninstall-cleanup.ps1" "${ROOTDIR}\installer\uninstall-cleanup.ps1"
   nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "$PLUGINSDIR\uninstall-cleanup.ps1" -InstallDir "$INSTDIR"'
   SetShellVarContext all
@@ -231,6 +234,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\framecap"
   ReadEnvStr $0 "ProgramData"
   RMDir /r "$0\SiR System Suite\framecap"
+  Delete "$0\SiR System Suite\driver-caps.json"
   RMDir "$0\SiR System Suite"
   RMDir /r "$INSTDIR\Logs"
   RMDir "$INSTDIR"

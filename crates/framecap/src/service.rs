@@ -4,22 +4,24 @@
 //! Every 1.5 s it looks at the running programs. A program gets the limiter when
 //! it is on the per-game list, or (with a global cap) when it has a large visible
 //! window and has loaded a graphics API. It never touches Windows' own programs,
-//! the "never cap" list, or games protected by Easy Anti-Cheat or BattlEye
-//! (loading anything into those can get an account banned).
+//! the "never cap" list, or games protected by an anti-cheat (loading anything
+//! into those can get an account banned). Those are capped by the graphics driver
+//! instead (`crate::driver`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, RECT};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPMODULE,
     TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
 };
-use windows_sys::Win32::System::Threading::{IsWow64Process, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows_sys::Win32::System::Threading::{GetProcessTimes, IsWow64Process, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible};
 
+use crate::driver::{self, DriverCap, Target};
 use crate::{DLL32, DLL64, INJECT32, ProcStatus, Shared};
 
 /// Programs that are never capped unless they are on the per-game list.
@@ -42,9 +44,41 @@ pub struct ServiceConfig {
     pub apps: Vec<(String, u32)>,
     /// Lower-case exe names never to touch.
     pub exclude: Vec<String>,
+    /// Cap games with an anti-cheat through the graphics driver.
+    pub driver_caps: bool,
+    /// Lower-case exe names the limiter is never loaded into (even with
+    /// `driver_caps` off), only capped by the driver.
+    pub driver_apps: Vec<String>,
     /// Folder holding sir_framecap64.dll, sir_framecap32.dll and the 32-bit injector.
     pub source_dir: PathBuf,
     pub version: String,
+}
+
+impl ServiceConfig {
+    /// The cap for a program, in whole frames per second as drivers take it.
+    fn driver_fps(&self, name: &str) -> Option<u32> {
+        if !self.enabled || !self.driver_caps {
+            return None;
+        }
+        let milli = match self.apps.iter().find(|(app, _)| app == name) {
+            Some((_, milli)) => *milli,
+            None if self.exclude.iter().any(|app| app == name) || DEFAULT_EXCLUDE.contains(&name) => 0,
+            None => self.global_milli,
+        };
+        (milli > 0).then(|| ((milli + 500) / 1000).max(1))
+    }
+}
+
+/// A running program SiR's limiter stays out of.
+#[derive(Clone, Debug)]
+struct Protected {
+    name: String,
+    path: PathBuf,
+    /// None for a program on the user's driver list.
+    system: Option<&'static str>,
+    /// It has shown a game-sized window (launchers and helpers never do).
+    seen: bool,
+    started: Option<SystemTime>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -52,6 +86,8 @@ pub struct ServiceStatus {
     pub running: Vec<ProcStatus>,
     /// (exe, why it was left alone), for programs that matched but were skipped.
     pub skipped: Vec<(String, String)>,
+    /// Games capped through the graphics driver.
+    pub driver: Vec<DriverCap>,
     pub error: Option<String>,
 }
 
@@ -105,6 +141,7 @@ fn run() {
     let mut last_config: Option<ServiceConfig> = None;
     let mut skipped: HashMap<u32, (String, String)> = HashMap::new();
     let mut deployed: Option<(PathBuf, String)> = None;
+    let mut protected: HashMap<u32, Protected> = HashMap::new();
     loop {
         let config = CONFIG.lock().ok().and_then(|slot| slot.clone());
         if let Some(config) = config {
@@ -112,9 +149,11 @@ fn run() {
                 // New settings: look at every program again (but keep the ones done).
                 decisions.retain(|_, decision| matches!(decision, Decision::Done));
                 skipped.clear();
+                protected.clear();
                 last_config = Some(config.clone());
             }
             let mut error = None;
+            let mut targets = Vec::new();
             if config.enabled && (config.global_milli > 0 || config.scanline != 0 || config.apps.iter().any(|(_, fps)| *fps > 0)) {
                 let dir = match &deployed {
                     Some((dir, version)) if *version == config.version && dir.join(DLL64).is_file() => Ok(dir.clone()),
@@ -123,20 +162,47 @@ fn run() {
                 match dir {
                     Ok(dir) => {
                         deployed = Some((dir.clone(), config.version.clone()));
-                        scan(&config, &dir, &mut decisions, &mut skipped);
+                        scan(&config, &dir, &mut decisions, &mut skipped, &mut protected);
                     }
                     Err(message) => error = Some(message),
                 }
+                targets = driver_targets(&config, &mut protected, &mut skipped);
             }
+            let caps = config.global_milli > 0 || config.apps.iter().any(|(_, milli)| *milli > 0);
+            let driver = driver::sync(&targets, config.enabled && config.driver_caps && caps, &|name| config.driver_fps(name));
             if let Ok(mut slot) = STATUS.lock() {
                 let mut list: Vec<(String, String)> = skipped.values().cloned().collect();
                 list.sort();
                 list.dedup();
-                *slot = Some(ServiceStatus { running: Vec::new(), skipped: list, error });
+                *slot = Some(ServiceStatus { running: Vec::new(), skipped: list, driver, error });
             }
         }
         std::thread::sleep(Duration::from_millis(1500));
     }
+}
+
+/// The protected programs that are games, with their caps. Those that can't be
+/// capped this way are listed as skipped.
+fn driver_targets(config: &ServiceConfig, protected: &mut HashMap<u32, Protected>, skipped: &mut HashMap<u32, (String, String)>) -> Vec<Target> {
+    if protected.values().any(|game| !game.seen) {
+        let windowed = windowed_pids();
+        for (pid, game) in protected.iter_mut() {
+            game.seen |= windowed.contains(pid);
+        }
+    }
+    let mut targets = Vec::new();
+    for (pid, game) in protected.iter().filter(|(_, game)| game.seen) {
+        match config.driver_fps(&game.name) {
+            Some(fps) => targets.push(Target { pid: *pid, exe: game.name.clone(), path: game.path.to_string_lossy().into_owned(), fps, started: game.started, system: game.system }),
+            None => {
+                if let Some(system) = game.system {
+                    skipped.insert(*pid, (game.name.clone(), format!("protected by {system}")));
+                }
+            }
+        }
+    }
+    targets.sort_by_key(|target| target.pid);
+    targets
 }
 
 /// Copies the limiter files to a per-version folder under ProgramData. Games
@@ -244,6 +310,22 @@ fn image(pid: u32) -> Option<(PathBuf, bool)> {
     }
 }
 
+fn started(pid: u32) -> Option<SystemTime> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut times: [FILETIME; 4] = std::mem::zeroed();
+        let [created, exited, kernel, user] = &mut times;
+        let ok = GetProcessTimes(process, created, exited, kernel, user) != 0;
+        CloseHandle(process);
+        // 100 ns steps since 1601, which is 11,644,473,600 s before 1970.
+        let ticks = (u64::from(times[0].dwHighDateTime) << 32) | u64::from(times[0].dwLowDateTime);
+        ok.then(|| SystemTime::UNIX_EPOCH + Duration::from_micros((ticks / 10).saturating_sub(11_644_473_600_000_000)))
+    }
+}
+
 /// Processes with a visible top-level window of at least 640x360.
 fn windowed_pids() -> std::collections::HashSet<u32> {
     unsafe extern "system" fn each(window: HWND, data: LPARAM) -> i32 {
@@ -265,8 +347,34 @@ fn windowed_pids() -> std::collections::HashSet<u32> {
     set
 }
 
-/// Easy Anti-Cheat or BattlEye next to the game (or a folder up).
+/// Games whose anti-cheat leaves nothing to find beside the game.
+const ANTI_CHEAT_GAMES: &[(&str, &str)] = &[
+    ("valorant-win64-shipping.exe", "Vanguard"),
+    ("league of legends.exe", "Vanguard"),
+    ("cod.exe", "Ricochet"),
+    ("cs2.exe", "VAC"),
+];
+
+/// The anti-cheat whose files sit next to the game (or a folder up).
+fn anti_cheat_file(file: &str) -> Option<&'static str> {
+    match file {
+        "easyanticheat" | "eac" => Some("Easy Anti-Cheat"),
+        "battleye" => Some("BattlEye"),
+        "anticheatexpert" => Some("Anti-Cheat Expert"),
+        "gameguard" | "gameguard.des" => Some("nProtect GameGuard"),
+        "xigncode" => Some("XIGNCODE3"),
+        _ if file.starts_with("easyanticheat") && file.ends_with(".sys") => Some("Easy Anti-Cheat"),
+        _ if file.starts_with("beclient") => Some("BattlEye"),
+        _ if file.starts_with("eaanticheat.") => Some("EA anti-cheat"),
+        _ => None,
+    }
+}
+
+/// The anti-cheat protecting a game, by its name or the files around it.
 fn anti_cheat(path: &Path, name: &str) -> Option<&'static str> {
+    if let Some((_, system)) = ANTI_CHEAT_GAMES.iter().find(|(game, _)| *game == name) {
+        return Some(system);
+    }
     if name.ends_with("_be.exe") || name.contains("battleye") {
         return Some("BattlEye");
     }
@@ -285,11 +393,8 @@ fn anti_cheat(path: &Path, name: &str) -> Option<&'static str> {
         if let Ok(entries) = std::fs::read_dir(current) {
             for entry in entries.flatten() {
                 let file = entry.file_name().to_string_lossy().to_lowercase();
-                if file == "easyanticheat" || file.starts_with("easyanticheat") && file.ends_with(".sys") || file == "eac" {
-                    return Some("Easy Anti-Cheat");
-                }
-                if file == "battleye" || file.starts_with("beclient") {
-                    return Some("BattlEye");
+                if let Some(system) = anti_cheat_file(&file) {
+                    return Some(system);
                 }
             }
         }
@@ -310,12 +415,13 @@ fn shared_folder(dir: &Path) -> bool {
 
 const GRAPHICS: &[&str] = &["dxgi.dll", "d3d9.dll", "opengl32.dll", "vulkan-1.dll", "d3d11.dll", "d3d12.dll"];
 
-fn scan(config: &ServiceConfig, dir: &Path, decisions: &mut HashMap<u32, Decision>, skipped: &mut HashMap<u32, (String, String)>) {
+fn scan(config: &ServiceConfig, dir: &Path, decisions: &mut HashMap<u32, Decision>, skipped: &mut HashMap<u32, (String, String)>, protected: &mut HashMap<u32, Protected>) {
     let own = std::process::id();
     let list = processes();
     let alive: std::collections::HashSet<u32> = list.iter().map(|proc| proc.pid).collect();
     decisions.retain(|pid, _| alive.contains(pid));
     skipped.retain(|pid, _| alive.contains(pid));
+    protected.retain(|pid, _| alive.contains(pid));
     let windows_dir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_lowercase();
     let global = config.global_milli > 0 || config.scanline != 0;
     let mut windowed = None;
@@ -347,11 +453,10 @@ fn scan(config: &ServiceConfig, dir: &Path, decisions: &mut HashMap<u32, Decisio
             decisions.insert(proc.pid, Decision::Skip);
             continue;
         }
-        if let Some(system) = anti_cheat(&path, &proc.name) {
+        let system = anti_cheat(&path, &proc.name);
+        if system.is_some() || config.driver_apps.contains(&proc.name) {
             decisions.insert(proc.pid, Decision::Skip);
-            if listed || windowed.get_or_insert_with(windowed_pids).contains(&proc.pid) {
-                skipped.insert(proc.pid, (proc.name.clone(), format!("protected by {system}")));
-            }
+            protected.insert(proc.pid, Protected { name: proc.name.clone(), path, system, seen: false, started: started(proc.pid) });
             continue;
         }
         let Some(loaded) = modules(proc.pid) else {
@@ -435,6 +540,33 @@ mod deploy_tests {
         deploy(&source, "1.0.0").unwrap();
         assert!(!old.exists());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn driver_cap_follows_the_settings() {
+        let mut config = ServiceConfig {
+            enabled: true,
+            driver_caps: true,
+            global_milli: 141_500,
+            apps: vec![("a.exe".into(), 60_000), ("free.exe".into(), 0)],
+            exclude: vec!["never.exe".into()],
+            ..Default::default()
+        };
+        assert_eq!(config.driver_fps("a.exe"), Some(60));
+        assert_eq!(config.driver_fps("free.exe"), None);
+        assert_eq!(config.driver_fps("never.exe"), None);
+        assert_eq!(config.driver_fps("other.exe"), Some(142));
+        config.driver_caps = false;
+        assert_eq!(config.driver_fps("a.exe"), None);
+    }
+
+    #[test]
+    fn anti_cheats_are_recognised() {
+        assert_eq!(anti_cheat_file("eaanticheat.gameservicelauncher.exe"), Some("EA anti-cheat"));
+        assert_eq!(anti_cheat_file("beclient_x64.dll"), Some("BattlEye"));
+        assert_eq!(anti_cheat_file("readme.txt"), None);
+        assert_eq!(anti_cheat(Path::new(r"Z:
+onecs2.exe"), "cs2.exe"), Some("VAC"));
     }
 
     #[test]

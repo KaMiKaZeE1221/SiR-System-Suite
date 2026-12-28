@@ -1,6 +1,6 @@
 [package]
 name = "sysmon"
-version = "0.2.1"
+version = "0.2.2"
 description = "SiR System Monitor native Rust desktop application"
 authors = ["SiR_KaMiKaZeE"]
 edition = "2024"

@@ -19,6 +19,11 @@ struct Ui_ {
     new_exe: String,
     new_fps: f64,
     exclude_draft: Option<String>,
+    driver_draft: Option<String>,
+}
+
+fn names(draft: &str) -> Vec<String> {
+    draft.split(',').map(|name| name.trim().to_lowercase()).filter(|name| !name.is_empty()).collect()
 }
 
 fn gap(ui: &mut Ui) {
@@ -128,7 +133,7 @@ impl NativeMonitorApp {
         kit::caption(ui, theme, "Never cap these programs (comma separated)");
         let draft = state.exclude_draft.get_or_insert_with(|| cap.exclude.join(", "));
         if kit::text_input(ui, theme, draft, "e.g. launcher.exe, editor.exe", width).lost_focus() {
-            cap.exclude = draft.split(',').map(|name| name.trim().to_lowercase()).filter(|name| !name.is_empty()).collect();
+            cap.exclude = names(draft);
             state.exclude_draft = None;
             changed = true;
         }
@@ -136,7 +141,29 @@ impl NativeMonitorApp {
         kit::note(
             ui,
             theme,
-            "The global limit applies to programs with a game-sized window that draw with a graphics API. Windows' own programs, browsers, launchers, Discord, OBS and the suite are always left alone. Games protected by Easy Anti-Cheat or BattlEye are skipped automatically, because loading anything into them can get an account banned. Add any other online game with anti-cheat to the never-cap list.",
+            "The global limit applies to programs with a game-sized window that draw with a graphics API. Windows' own programs, browsers, launchers, Discord, OBS and the suite are always left alone. SiR's limiter never loads into games with an anti-cheat, because that can get an account banned.",
+        );
+
+        // Games with an anti-cheat.
+        gap(ui);
+        kit::separator(ui, theme);
+        gap(ui);
+        if kit::switch_row_styled(ui, theme, "Cap games with an anti-cheat through the graphics driver", &mut cap.driver_caps, true, CardStyle::Highlight) {
+            changed = true;
+        }
+        gap(ui);
+        kit::caption(ui, theme, "Other anti-cheat games: never load the limiter, use only the driver (comma separated)");
+        let draft = state.driver_draft.get_or_insert_with(|| cap.driver_apps.join(", "));
+        if kit::text_input(ui, theme, draft, "e.g. onlinegame.exe", width).lost_focus() {
+            cap.driver_apps = names(draft);
+            state.driver_draft = None;
+            changed = true;
+        }
+        gap(ui);
+        kit::note(
+            ui,
+            theme,
+            "Nothing is loaded into these games: SiR uses the driver's own frame limit, in whole FPS, and puts your own driver setting back afterwards. Easy Anti-Cheat, BattlEye, EA anti-cheat, Vanguard, Ricochet, VAC (Counter-Strike 2) and a few others are recognised; add any other game above. On AMD the driver has one limit (Frame Rate Target Control) for the whole card, so every game is held to it while a game like this runs. SiR keeps it switched on at 1000 FPS in between, because a game only follows it if it was on when the game started, and it only works in full screen or a borderless window that fills the screen. On NVIDIA the limit is per game and applies from the game's next start. The limiter mode and scanline sync do not apply here.",
         );
 
         // Live status.
@@ -148,7 +175,7 @@ impl NativeMonitorApp {
             kit::note_colored(ui, theme, error, Color32::from_rgb(0xef, 0x44, 0x44));
         } else if !cap.enabled {
             kit::note(ui, theme, "The frame cap is off. Games that already have the limiter keep running uncapped.");
-        } else if status.running.is_empty() {
+        } else if status.running.is_empty() && status.driver.is_empty() {
             kit::note(ui, theme, "No capped game is running. Start one and it shows up here within a few seconds.");
         }
         for proc in &status.running {
@@ -159,6 +186,17 @@ impl NativeMonitorApp {
                 &format!("{}  ·  {}  ·  {} FPS  ·  {}", proc.name, framecap::api_names(proc.apis), trim(proc.fps), cap_text),
                 green,
             );
+        }
+        for game in &status.driver {
+            let (text, color) = match &game.result {
+                Ok(active) => (
+                    format!("limited to {} FPS by {}{}", active.fps, active.via, if active.needs_restart { ", from the game's next start" } else { "" }),
+                    if active.needs_restart { amber } else { green },
+                ),
+                Err(reason) => (format!("not capped: {reason}"), amber),
+            };
+            let system = game.system.map_or(String::new(), |system| format!("  ·  {system}"));
+            kit::note_colored(ui, theme, &format!("{}{system}  ·  {text}", game.name), color);
         }
         for (name, why) in &status.skipped {
             kit::note_colored(ui, theme, &format!("{name}  ·  not capped: {why}"), amber);

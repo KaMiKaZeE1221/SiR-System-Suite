@@ -6,6 +6,7 @@
 //! Every field is a fixed-size integer so the 32-bit and 64-bit DLLs see the
 //! same layout.
 
+pub mod driver;
 pub mod service;
 
 use std::sync::atomic::{AtomicU32, Ordering};

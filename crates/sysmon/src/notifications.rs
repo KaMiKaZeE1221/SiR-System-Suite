@@ -115,6 +115,12 @@ static CLICKED: Mutex<Vec<Option<Kind>>> = Mutex::new(Vec::new());
 /// Whether the last notification reached Windows.
 static LAST_RESULT: Mutex<Option<Result<(), String>>> = Mutex::new(None);
 
+/// "the NVIDIA driver" at the start of a sentence.
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or(String::new(), |first| first.to_uppercase().chain(chars).collect())
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
@@ -238,10 +244,26 @@ impl NativeMonitorApp {
             }
             state.cap_error = status.error;
         }
-        let running: HashSet<u32> = status.running.iter().map(|proc| proc.pid).collect();
+        let running: HashSet<u32> = status.running.iter().map(|proc| proc.pid).chain(status.driver.iter().map(|game| game.pid)).collect();
         for proc in &status.running {
             if !state.capped.contains(&proc.pid) {
                 bus::notify::send(Kind::FrameCap, "Frame cap active", format!("SiR is limiting the frame rate of {}.", proc.name), false);
+            }
+        }
+        for game in &status.driver {
+            if state.capped.contains(&game.pid) {
+                continue;
+            }
+            match &game.result {
+                Ok(active) if active.needs_restart => {
+                    bus::notify::send(Kind::FrameCap, "Restart the game for its frame cap", format!("SiR set {} to limit {} to {} FPS. It applies the next time the game starts.", active.via, game.name, active.fps), false);
+                }
+                Ok(active) => {
+                    bus::notify::send(Kind::FrameCap, "Frame cap active", format!("{} is limiting {} to {} FPS.", capital(active.via), game.name, active.fps), false);
+                }
+                Err(reason) => {
+                    bus::notify::send(Kind::FrameCap, "Frame cap not used", format!("{} is not capped: {reason}.", game.name), false);
+                }
             }
         }
         state.capped = running;

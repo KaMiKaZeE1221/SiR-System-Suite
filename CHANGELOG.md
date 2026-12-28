@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2 - 2026-12-28
+
+- **Frame cap for games with an anti-cheat.** SiR's limiter still never loads into these games. They are now capped by the graphics driver's own frame limit instead, with the same global and per-game caps, and your own driver setting is put back afterwards. On AMD the driver has one limit for the whole card, lowered while such a game runs, and it works in full screen or a full-screen borderless window. A game that was already open when SiR started needs a restart. On NVIDIA it is set per game and applies from the game's next start. It was tested on a Radeon RX 6800 XT with DirectX 11 and 12 test programs; NVIDIA cards and Vulkan games have not been tried yet. A switch in Settings → Monitor → Frame cap turns this off.
+- **More anti-cheats are recognised** and kept free of the limiter: EA anti-cheat, Vanguard, Ricochet, Counter-Strike 2 (VAC), Anti-Cheat Expert, nProtect GameGuard and XIGNCODE3, besides Easy Anti-Cheat and BattlEye. Other games can be added by name.
+
 ## 0.2.1 - 2026-12-28
 
 - **Frame cap, SiR's own.** A new Settings → Monitor → Frame cap tab caps game frame rates with SiR's own limiter, without RivaTuner Statistics Server. Like RTSS it loads a small helper into the game and holds each frame back at the present call. It offers a global FPS limit (fractions such as 141.5 allowed), three limiter modes (async, front edge sync and back edge sync), scanline sync, per-game caps and a never-cap list. It works with DirectX 9, 10, 11 and 12, OpenGL and Vulkan games, 64-bit and 32-bit, and keeps working when RTSS is running too. Vulkan support has not been tried with a real game yet. Games protected by Easy Anti-Cheat or BattlEye are left alone. A **Running now** list shows each capped game, its graphics API and its current frame rate.
