@@ -346,7 +346,7 @@ impl App {
             |app, ui, r| {
                 app.panel_box(ui, r, &[], (18.0, 20.0), |app, ui, x0, x1, top| {
                     let s = app.s.clone();
-                    let mut y = top + app.pane_head(ui, x0, x1, top, "Alert rules", "Desktop toasts");
+                    let mut y = top + app.pane_head(ui, x0, x1, top, "Alert rules", if bus::embedded() { "Windows notifications" } else { "Desktop toasts" });
                     let (clicked, h) = app.switch_row(ui, x0, x1, y, "alerts-enabled", "Desktop alerts", "Show a toast when a target misbehaves.", s.alerts.enabled);
                     if clicked {
                         app.push(json!({ "alerts": { "enabled": !s.alerts.enabled } }));
@@ -408,7 +408,11 @@ impl App {
                         &[
                             ("Latency", "A single reply above the threshold raises a warning."),
                             ("Packet loss", "The alert fires after the configured run of consecutive lost probes."),
-                            ("Quiet while focused", "Toasts only appear when the app window is not in the foreground."),
+                            if bus::embedded() {
+                                ("Windows notifications", "Choose when they appear in Settings → General → Notifications.")
+                            } else {
+                                ("Quiet while focused", "Toasts only appear when the app window is not in the foreground.")
+                            },
                         ],
                     );
                     y - top

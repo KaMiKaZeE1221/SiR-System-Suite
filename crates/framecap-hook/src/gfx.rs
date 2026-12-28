@@ -49,8 +49,12 @@ struct Patch {
     reasserted: u8,
 }
 
-/// Function starts never fought over: DXGI presents are also caught through the
-/// vtable, so there is no need to rewrite another overlay's code there.
+/// The DXGI swap chain vtables (they live in dxgi.dll), for `dxgi_table_layer`.
+static DXGI_TABLE: AtomicUsize = AtomicUsize::new(0);
+static DXGI_TABLE1: AtomicUsize = AtomicUsize::new(0);
+
+/// Function starts never fought over. Overlays hook DXGI presents too (Steam,
+/// Overwolf), and putting our jump back over theirs switches them off mid-frame.
 static NO_GUARD: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 static PATCHES: Mutex<Vec<Patch>> = Mutex::new(Vec::new());
@@ -77,8 +81,17 @@ unsafe extern "system" fn dxgi_present(this: *mut c_void, sync: u32, flags: u32)
     limiter::frame(API_DXGI, || unsafe { real(this, sync, flags) })
 }
 
+/// What a table hook calls next. Normally the function the table held. But if this
+/// thread is already inside a present, another overlay has chained the function's
+/// code back to this hook: going through the code again would loop for ever, so
+/// continue below our own detour instead.
+fn below_table(table: &AtomicUsize, code: &AtomicUsize) -> usize {
+    let trampoline = code.load(Ordering::Acquire);
+    if trampoline != 0 && limiter::presenting_here() { trampoline } else { table.load(Ordering::Acquire) }
+}
+
 unsafe extern "system" fn dxgi_present_vt(this: *mut c_void, sync: u32, flags: u32) -> HResult {
-    let real: DxgiPresent = unsafe { std::mem::transmute(DXGI_PRESENT_VT.load(Ordering::Acquire)) };
+    let real: DxgiPresent = unsafe { std::mem::transmute(below_table(&DXGI_PRESENT_VT, &DXGI_PRESENT)) };
     if flags & DXGI_PRESENT_TEST != 0 {
         return unsafe { real(this, sync, flags) };
     }
@@ -86,7 +99,7 @@ unsafe extern "system" fn dxgi_present_vt(this: *mut c_void, sync: u32, flags: u
 }
 
 unsafe extern "system" fn dxgi_present1_vt(this: *mut c_void, sync: u32, flags: u32, params: *const c_void) -> HResult {
-    let real: DxgiPresent1 = unsafe { std::mem::transmute(DXGI_PRESENT1_VT.load(Ordering::Acquire)) };
+    let real: DxgiPresent1 = unsafe { std::mem::transmute(below_table(&DXGI_PRESENT1_VT, &DXGI_PRESENT1)) };
     if flags & DXGI_PRESENT_TEST != 0 {
         return unsafe { real(this, sync, flags, params) };
     }
@@ -292,6 +305,25 @@ pub fn any_hooked() -> bool {
     HOOKED.lock().map(|hooked| !hooked.is_empty()).unwrap_or(false)
 }
 
+/// Adds the vtable layer to DXGI, only when RivaTuner is in the game: it rewrites
+/// the function start in a way that skips us. Everywhere else one hook is enough,
+/// and a second one is harmful: an overlay that looks up Present in the table
+/// would find our function there, hook both, and run twice or loop.
+pub fn dxgi_table_layer() {
+    if !rtss_loaded() {
+        return;
+    }
+    let (table, table1) = (DXGI_TABLE.load(Ordering::Acquire), DXGI_TABLE1.load(Ordering::Acquire));
+    unsafe {
+        if table != 0 {
+            patch_vtable(&table as *const usize as *mut c_void, 8, dxgi_present_vt as *const () as usize, &DXGI_PRESENT_VT);
+        }
+        if table1 != 0 {
+            patch_vtable(&table1 as *const usize as *mut c_void, 22, dxgi_present1_vt as *const () as usize, &DXGI_PRESENT1_VT);
+        }
+    }
+}
+
 pub fn rtss_loaded() -> bool {
     !module("RTSSHooks64.dll").is_null() || !module("RTSSHooks.dll").is_null()
 }
@@ -441,7 +473,7 @@ fn hook_dxgi() -> bool {
                 list.push(vtable(swap, 8));
             }
             hooked |= detour(vtable(swap, 8), dxgi_present as *const () as usize, &DXGI_PRESENT);
-            patch_vtable(swap, 8, dxgi_present_vt as *const () as usize, &DXGI_PRESENT_VT);
+            DXGI_TABLE.store(*(swap as *const usize), Ordering::Release);
             let iid = Guid(0x790a_45f7, 0x0d42, 0x4876, [0x98, 0x3a, 0x0a, 0x55, 0xcf, 0xe6, 0xf4, 0xaa]);
             let query: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> HResult = std::mem::transmute(vtable(swap, 0));
             let mut swap1 = std::ptr::null_mut();
@@ -450,7 +482,7 @@ fn hook_dxgi() -> bool {
                     list.push(vtable(swap1, 22));
                 }
                 hooked |= detour(vtable(swap1, 22), dxgi_present1 as *const () as usize, &DXGI_PRESENT1);
-                patch_vtable(swap1, 22, dxgi_present1_vt as *const () as usize, &DXGI_PRESENT1_VT);
+                DXGI_TABLE1.store(*(swap1 as *const usize), Ordering::Release);
                 release(swap1);
             }
             release(context);

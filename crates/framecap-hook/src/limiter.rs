@@ -74,6 +74,11 @@ pub fn frequency() -> i64 {
     })
 }
 
+/// Whether this thread is already inside a hooked present.
+pub fn presenting_here() -> bool {
+    PRESENTING.load(Ordering::Acquire) == unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }
+}
+
 /// Runs one present call (`call`) with the limiter around it. Presents nested
 /// inside another hooked present (one API calling another) pass straight through.
 pub fn frame<R>(api: u32, call: impl FnOnce() -> R) -> R {

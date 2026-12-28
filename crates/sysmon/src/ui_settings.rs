@@ -169,6 +169,18 @@ const SECTIONS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "App Behavior",
+        "Windows Notifications",
+        icon::BELL_FILL,
+        "toast notification sound full screen quiet test do not disturb",
+    ),
+    (
+        "App Behavior",
+        "Notify Me About",
+        icon::BELL_FILL,
+        "notification update sensor latency packet loss frame cap problem alert",
+    ),
+    (
+        "App Behavior",
         "Performance",
         icon::SPEEDOMETER2,
         "hardware acceleration cache",
@@ -769,6 +781,8 @@ impl NativeMonitorApp {
             "Sensor Selection" => self.section_selection(ui, theme),
             "Sensor Alerts" => self.section_alerts(ui, theme),
             "Frame Cap" => self.section_frame_cap(ui, theme),
+            "Windows Notifications" => self.section_notifications(ui, theme),
+            "Notify Me About" => self.section_notification_kinds(ui, theme),
             "Backup / Restore" => self.section_backup(ui, theme),
             "Profiles" => self.section_profiles(ui, theme),
             "Web Monitor" => self.section_web(ui, theme),
@@ -3497,9 +3511,12 @@ impl NativeMonitorApp {
 
     fn section_updates(&mut self, ui: &mut Ui, theme: &Theme) {
         let mut auto = self.behavior_flag("autoCheckForUpdates");
-        if kit::switch_row(ui, theme, "Auto-check for updates on startup", &mut auto) {
+        if kit::switch_row(ui, theme, "Check for updates automatically", &mut auto) {
             self.set_behavior("autoCheckForUpdates", Value::Bool(auto));
         }
+        note_gap(ui);
+        kit::note(ui, theme, "Checks at start-up and every 6 hours while SiR runs. Settings → General → Notifications decides whether Windows tells you about a new version.");
+        note_gap(ui);
         let release_url = self
             .update_status
             .as_ref()

@@ -840,6 +840,8 @@ pub struct Settings {
     pub web_monitor: WebMonitorSettings,
     /// Frame cap through RTSS (Settings → Monitor → Frame cap).
     pub frame_cap: crate::framecap::FrameCapSettings,
+    /// Windows notifications (Settings → General → Notifications).
+    pub notifications: crate::notifications::NotificationSettings,
     pub active_profile: String,
     pub profiles: BTreeMap<String, Layout>,
     /// App-behaviour settings carried by an imported Electron backup; applied on import, never saved here.
@@ -868,6 +870,7 @@ impl Default for Settings {
             fan_control: FanControlSettings::default(),
             web_monitor: WebMonitorSettings::default(),
             frame_cap: crate::framecap::FrameCapSettings::default(),
+            notifications: crate::notifications::NotificationSettings::default(),
             active_profile: String::new(),
             profiles: BTreeMap::new(),
             imported_behavior: None,
@@ -894,6 +897,7 @@ impl Settings {
         self.web_monitor.host = self.web_monitor.host.trim().to_owned();
         self.layout.normalize();
         self.frame_cap.normalize();
+        self.notifications.normalize();
         for profile in self.profiles.values_mut() {
             profile.normalize();
         }

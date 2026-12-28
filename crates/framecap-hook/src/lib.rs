@@ -56,6 +56,7 @@ fn worker() {
     let mut ticks = 0u32;
     loop {
         gfx::hook_available();
+        gfx::dxgi_table_layer();
         if SHARED.load(Ordering::Acquire) == 0 {
             if let Some(shared) = framecap::open_shared() {
                 SHARED.store(shared as usize, Ordering::Release);

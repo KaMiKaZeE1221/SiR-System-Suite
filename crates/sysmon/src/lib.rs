@@ -47,6 +47,7 @@ mod framecap;
 mod history;
 mod kit;
 mod motion;
+mod notifications;
 mod overlay;
 mod ping;
 mod platform;
@@ -497,6 +498,9 @@ struct NativeMonitorApp {
     watchdog: Option<watchdog::CrashWatchdog>,
     _tray: Option<TrayHandles>,
     ui_events: Receiver<UiEvent>,
+    notifications: notifications::NotificationState,
+    /// When the last update check started, for the check every few hours.
+    update_checked_at: Instant,
     hotkeys: Option<global_hotkey::GlobalHotKeyManager>,
     registered_hotkey: Option<global_hotkey::hotkey::HotKey>,
     hotkey_error: Option<String>,
@@ -718,6 +722,8 @@ impl NativeMonitorApp {
             discord,
             watchdog,
             ui_events,
+            notifications: notifications::NotificationState::default(),
+            update_checked_at: Instant::now(),
             hotkeys,
             registered_hotkey: None,
             hotkey_error: None,
@@ -783,6 +789,7 @@ impl NativeMonitorApp {
         if start_hidden && app._tray.is_none() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         }
+        notifications::register(app.settings_path.parent().unwrap_or(std::path::Path::new(".")));
         app.apply_hotkey();
         if app.settings.web_monitor.auto_start || app.settings.web_monitor.enabled {
             app.start_web_monitor();
@@ -916,6 +923,7 @@ impl NativeMonitorApp {
                 &format!("Saving settings failed: {error}"),
             );
             self.notify_error(format!("Saving settings failed: {error}"));
+            bus::notify::send(bus::notify::Kind::Problem, "Settings could not be saved", error.to_string(), false);
         }
         self.dirty_since = None;
     }
@@ -1184,18 +1192,36 @@ impl NativeMonitorApp {
                 && status["updateAvailable"].as_bool() == Some(true)
             {
                 let version = status["latestVersion"].as_str().unwrap_or("?").to_owned();
-                self.bridge.write_system_log("INFO", "Updater", &format!("Version {version} is available."));
-                self.notify(format!("Version {version} is available. Open Settings > Updates to install it."));
+                if self.notifications.announced_version.as_deref() != Some(version.as_str()) {
+                    self.bridge.write_system_log("INFO", "Updater", &format!("Version {version} is available."));
+                    self.notify(format!("Version {version} is available. Open Settings > General > Updates & about to install it."));
+                    bus::notify::send(
+                        bus::notify::Kind::Update,
+                        format!("Version {version} is available"),
+                        format!("You have {}. Click to open the update page.", env!("CARGO_PKG_VERSION")),
+                        false,
+                    );
+                    self.notifications.announced_version = Some(version);
+                }
             }
-            self.update_status = Some(result);
+            // A failed background check must not hide an update already found.
+            if result.is_ok() || !matches!(self.update_status, Some(Ok(_))) {
+                self.update_status = Some(result);
+            }
             self.update_receiver = None;
         }
         if let Some((_, receiver)) = &self.update_download
             && let Ok(result) = receiver.try_recv()
         {
             match &result {
-                Ok(path) => self.bridge.write_system_log("INFO", "Updater", &format!("Downloaded and verified {}.", path.display())),
-                Err(error) => self.bridge.write_system_log("WARN", "Updater", error),
+                Ok(path) => {
+                    self.bridge.write_system_log("INFO", "Updater", &format!("Downloaded and verified {}.", path.display()));
+                    bus::notify::send(bus::notify::Kind::Update, "The update is ready to install", "Click to open the update page, then choose Install and Restart.", false);
+                }
+                Err(error) => {
+                    self.bridge.write_system_log("WARN", "Updater", error);
+                    bus::notify::send(bus::notify::Kind::Update, "The update could not be downloaded", error.clone(), false);
+                }
             }
             self.update_installer = Some(result);
             self.update_download = None;
@@ -1251,6 +1277,7 @@ impl NativeMonitorApp {
             return;
         }
         let mut messages = Vec::new();
+        let mut critical = false;
         for (id, rule) in &self.settings.layout.alerts {
             let Some(sensor) = self.snapshot.sensor(id) else {
                 continue;
@@ -1270,6 +1297,7 @@ impl NativeMonitorApp {
                 continue;
             }
             self.alert_fired.insert(id.clone(), Instant::now());
+            critical |= rule.severity == AlertSeverity::Critical;
             messages.push(format!(
                 "{}: {} is {} {} {}",
                 if rule.severity == AlertSeverity::Critical {
@@ -1282,6 +1310,14 @@ impl NativeMonitorApp {
                 rule.condition.symbol(),
                 rule.threshold
             ));
+        }
+        if !messages.is_empty() {
+            let title = match (messages.len(), critical) {
+                (1, true) => "Critical sensor alert".to_owned(),
+                (1, false) => "Sensor alert".to_owned(),
+                (count, _) => format!("{count} sensor alerts"),
+            };
+            bus::notify::send(bus::notify::Kind::Sensor, title, messages.join("\n"), critical);
         }
         if let Some(message) = messages.pop() {
             self.notify_error(message);
@@ -1411,6 +1447,8 @@ impl NativeMonitorApp {
     /// One pass of the background work when there is no window: what `logic` does.
     fn headless_tick(&mut self, ctx: &egui::Context) {
         self.receive_updates();
+        self.check_for_updates_when_due(ctx);
+        self.pump_notifications(ctx);
         if self.instance.quit_requested() {
             self.quit();
         }
@@ -1424,7 +1462,6 @@ impl NativeMonitorApp {
         {
             self.save_settings_now();
         }
-        let _ = ctx;
     }
 
     pub(crate) fn quit(&mut self) {
@@ -1488,10 +1525,21 @@ impl NativeMonitorApp {
         self.behavior_flag("enableDiscordRichPresence")
     }
 
+    /// The automatic check repeats while the suite runs, which can be for weeks.
+    fn check_for_updates_when_due(&mut self, ctx: &egui::Context) {
+        if self.update_checked_at.elapsed() >= Duration::from_secs(6 * 3600)
+            && self.update_receiver.is_none()
+            && self.behavior_flag("autoCheckForUpdates")
+            && !updater::REPOSITORY.is_empty()
+        {
+            self.check_for_updates(ctx);
+        }
+    }
+
     fn check_for_updates(&mut self, ctx: &egui::Context) {
         let (sender, receiver) = mpsc::channel();
         self.update_receiver = Some(receiver);
-        self.update_status = None;
+        self.update_checked_at = Instant::now();
         let ctx = ctx.clone();
         thread::spawn(move || {
             let _ = sender.send(updater::check());
@@ -1806,6 +1854,10 @@ impl eframe::App for NativeMonitorApp {
             self.hand_over_to_headless();
         }
         self.receive_updates();
+        self.check_for_updates_when_due(ctx);
+        self.notifications.focused = !self.window_hidden && ctx.input(|input| input.viewport().focused.unwrap_or(false));
+        self.pump_notifications(ctx);
+        self.handle_notification_clicks(ctx);
         self.handle_events(ctx);
         self.handle_window_state(ctx);
         // The other parts keep working while their pages are off screen.

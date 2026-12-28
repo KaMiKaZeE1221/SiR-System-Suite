@@ -34,6 +34,7 @@ pub(crate) struct Tab {
 const GENERAL_TABS: &[Tab] = &[
     Tab { key: "appearance", label: "Appearance", desc: "Theme, units and animations", glyph: icon::PALETTE2, sections: &["Color Theme", "Temperature Unit", "Animations"] },
     Tab { key: "startup", label: "Start-up & tray", desc: "Windows start-up, tray and Discord", glyph: icon::WINDOW_STACK, sections: &["Startup & Tray", "Discord Rich Presence"] },
+    Tab { key: "notifications", label: "Notifications", desc: "Windows notifications and updates", glyph: icon::BELL_FILL, sections: &["Windows Notifications", "Notify Me About"] },
     Tab { key: "performance", label: "Performance & logs", desc: "Rendering, cache and logs", glyph: icon::SPEEDOMETER2, sections: &["Performance", "Recovery & Logging"] },
     Tab { key: "backup", label: "Backup", desc: "Export and restore settings", glyph: icon::SHIELD_CHECK, sections: &["Backup / Restore"] },
     Tab { key: "about", label: "Updates & about", desc: "Version and releases", glyph: icon::INFO_CIRCLE, sections: &["App Updates", "Versions"] },
@@ -418,6 +419,8 @@ fn section_description(title: &str) -> &'static str {
         "Visible Sensors" => "Which sensor groups appear as dashboard cards",
         "Sensor Selection" => "Show, hide, rename and reorder single sensors",
         "Sensor Alerts" => "Notify when a reading crosses a limit",
+        "Windows Notifications" => "Whether and when SiR shows a Windows notification",
+        "Notify Me About" => "Choose which events may show a notification",
         "Frame Cap" => "Limit game frame rates with SiR's own limiter",
         "Backup / Restore" => "Save every suite setting to one file, or bring them back from one",
         "Profiles" => "Saved sets of settings you can switch between",

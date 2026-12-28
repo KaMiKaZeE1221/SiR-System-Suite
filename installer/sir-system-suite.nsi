@@ -234,6 +234,7 @@ Section "Uninstall"
   RMDir "$0\SiR System Suite"
   RMDir /r "$INSTDIR\Logs"
   RMDir "$INSTDIR"
+  DeleteRegKey HKCU "Software\Classes\AppUserModelId\com.sir.systemsuite"
   DeleteRegKey HKLM "${UNINSTKEY}"
   DeleteRegKey HKLM "${APPKEY}"
   ; Settings in %APPDATA%\SiR System Suite and the shared PawnIO driver are left in place.

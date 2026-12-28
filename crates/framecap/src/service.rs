@@ -29,7 +29,7 @@ pub const DEFAULT_EXCLUDE: &[&str] = &[
     "systemsettings.exe", "taskmgr.exe", "chrome.exe", "msedge.exe", "msedgewebview2.exe", "firefox.exe", "opera.exe", "opera_gx.exe", "brave.exe",
     "vivaldi.exe", "discord.exe", "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "epicwebhelper.exe", "battle.net.exe", "eadesktop.exe",
     "galaxyclient.exe", "ubisoftconnect.exe", "obs64.exe", "obs32.exe", "rtss.exe", "msiafterburner.exe", "nvidia app.exe", "nvcontainer.exe",
-    "radeonsoftware.exe", "windowsterminal.exe", "openconsole.exe", "conhost.exe", "wezterm-gui.exe", "alacritty.exe", "code.exe", "devenv.exe", "claude.exe", "spotify.exe", "teams.exe", "ms-teams.exe", "slack.exe", "zoom.exe",
+    "poe overlay ii standalone.exe", "poe overlay.exe", "overwolf.exe", "radeonsoftware.exe", "windowsterminal.exe", "openconsole.exe", "conhost.exe", "wezterm-gui.exe", "alacritty.exe", "code.exe", "devenv.exe", "claude.exe", "spotify.exe", "teams.exe", "ms-teams.exe", "slack.exe", "zoom.exe",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -145,7 +145,15 @@ fn run() {
 fn deploy(source: &Path, version: &str) -> Result<PathBuf, String> {
     let base = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
     let root = base.join("SiR System Suite").join("framecap");
-    let dir = root.join(version);
+    // One folder per build, not per version: a running game keeps its limiter file
+    // locked, so a rebuilt file of the same version could not replace it.
+    let built = std::fs::metadata(source.join(DLL64))
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |age| age.as_secs());
+    let folder = format!("{version}-{built:x}");
+    let dir = root.join(&folder);
     std::fs::create_dir_all(&dir).map_err(|error| format!("Could not create {}: {error}", dir.display()))?;
     for file in [DLL64, DLL32, INJECT32] {
         let from = source.join(file);
@@ -162,10 +170,10 @@ fn deploy(source: &Path, version: &str) -> Result<PathBuf, String> {
             std::fs::copy(&from, &to).map_err(|error| format!("Could not copy {file}: {error}"))?;
         }
     }
-    // Older versions' folders: removed when no game holds them any more.
+    // Older builds' folders: removed when no game holds them any more.
     if let Ok(entries) = std::fs::read_dir(&root) {
         for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy() != version {
+            if entry.file_name().to_string_lossy() != folder {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
@@ -396,4 +404,42 @@ fn inject32(dir: &Path, pid: u32) -> Result<(), String> {
         .output()
         .map_err(|error| error.to_string())?;
     if output.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()) }
+}
+
+#[cfg(test)]
+mod deploy_tests {
+    use super::*;
+
+    #[test]
+    fn a_rebuilt_file_deploys_beside_a_locked_one() {
+        let base = std::env::temp_dir().join(format!("sir-framecap-test-{}", std::process::id()));
+        let source = base.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        // SAFETY: the only test in this crate that reads or writes the environment.
+        unsafe { std::env::set_var("ProgramData", &base) };
+        let write = |text: &str, time: u64| {
+            let path = source.join(DLL64);
+            std::fs::write(&path, text).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(time)).unwrap();
+        };
+        write("old", 1_800_000_000);
+        let old = deploy(&source, "1.0.0").unwrap();
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = std::fs::File::options().read(true).share_mode(1).open(old.join(DLL64)).unwrap();
+        write("new", 1_800_000_100);
+        let new = deploy(&source, "1.0.0").unwrap();
+        assert_ne!(old, new);
+        assert_eq!(std::fs::read_to_string(new.join(DLL64)).unwrap(), "new");
+        drop(held);
+        deploy(&source, "1.0.0").unwrap();
+        assert!(!old.exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn shared_folders_do_not_count_for_anti_cheat() {
+        assert!(shared_folder(Path::new(r"C:\Users\me\AppData\Local\Programs")));
+        assert!(!shared_folder(Path::new(r"C:\Users\me\AppData\Local\Programs\PoE Overlay II Standalone")));
+    }
 }

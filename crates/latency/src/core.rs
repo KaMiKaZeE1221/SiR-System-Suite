@@ -573,7 +573,10 @@ impl Core {
             return;
         };
         drop(throttle);
-        if !self.focused.load(Ordering::SeqCst) {
+        if bus::embedded() {
+            // The suite decides whether and when to show it.
+            bus::notify::send(bus::notify::Kind::Latency, title.clone(), message.clone(), false);
+        } else if !self.focused.load(Ordering::SeqCst) {
             platform::notify(&title, &message);
         }
         self.toast(title, message, tone);
