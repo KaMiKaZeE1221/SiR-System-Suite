@@ -45,7 +45,13 @@ struct Patch {
     target: usize,
     ours: [u8; 5],
     theirs: Option<[u8; 5]>,
+    /// Times we put our jump back over another program's; we do it once at most.
+    reasserted: u8,
 }
+
+/// Function starts never fought over: DXGI presents are also caught through the
+/// vtable, so there is no need to rewrite another overlay's code there.
+static NO_GUARD: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 static PATCHES: Mutex<Vec<Patch>> = Mutex::new(Vec::new());
 
@@ -188,7 +194,7 @@ fn detour(target: usize, hook: usize, slot: &AtomicUsize) -> bool {
         // Hooks stay for the life of the process (dropping would unhook).
         std::mem::forget(detour);
         if let Ok(mut patches) = PATCHES.lock() {
-            patches.push(Patch { target, ours: std::ptr::read_volatile(target as *const [u8; 5]), theirs: None });
+            patches.push(Patch { target, ours: std::ptr::read_volatile(target as *const [u8; 5]), theirs: None, reasserted: 0 });
         }
     }
     hooked.push(target);
@@ -260,10 +266,18 @@ unsafe fn write_code(target: usize, bytes: [u8; 5]) {
 /// hand the function back to them exactly as they left it.
 pub fn guard(active: bool) {
     let Ok(mut patches) = PATCHES.lock() else { return };
+    let no_guard = NO_GUARD.lock().map(|list| list.clone()).unwrap_or_default();
     for patch in patches.iter_mut() {
+        if no_guard.contains(&patch.target) {
+            continue;
+        }
         let current = unsafe { std::ptr::read_volatile(patch.target as *const [u8; 5]) };
-        if active && current != patch.ours {
+        // Only a plain 5-byte relative jump (E9) is safe to swap: a longer patch
+        // would leave its tail in the bytes our trampoline returns to. And only
+        // once, so we never trade writes with a program that keeps re-hooking.
+        if active && current != patch.ours && current[0] == 0xE9 && patch.reasserted == 0 {
             patch.theirs = Some(current);
+            patch.reasserted = 1;
             unsafe { write_code(patch.target, patch.ours) };
         } else if !active && current == patch.ours {
             if let Some(theirs) = patch.theirs.take() {
@@ -423,12 +437,18 @@ fn hook_dxgi() -> bool {
             continue;
         }
         unsafe {
+            if let Ok(mut list) = NO_GUARD.lock() {
+                list.push(vtable(swap, 8));
+            }
             hooked |= detour(vtable(swap, 8), dxgi_present as *const () as usize, &DXGI_PRESENT);
             patch_vtable(swap, 8, dxgi_present_vt as *const () as usize, &DXGI_PRESENT_VT);
             let iid = Guid(0x790a_45f7, 0x0d42, 0x4876, [0x98, 0x3a, 0x0a, 0x55, 0xcf, 0xe6, 0xf4, 0xaa]);
             let query: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> HResult = std::mem::transmute(vtable(swap, 0));
             let mut swap1 = std::ptr::null_mut();
             if query(swap, &iid, &mut swap1) >= 0 && !swap1.is_null() {
+                if let Ok(mut list) = NO_GUARD.lock() {
+                    list.push(vtable(swap1, 22));
+                }
                 hooked |= detour(vtable(swap1, 22), dxgi_present1 as *const () as usize, &DXGI_PRESENT1);
                 patch_vtable(swap1, 22, dxgi_present1_vt as *const () as usize, &DXGI_PRESENT1_VT);
                 release(swap1);

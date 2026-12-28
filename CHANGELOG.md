@@ -10,6 +10,9 @@
 - **Targets:** the LAN and WAN tags have a gap after the target's name and are centred on its line.
 - **Latency:** the target names above the live latency chart no longer repeat each target's latency, which the target cards below already show.
 - Fixed: after changing the colours, the settings search box could lose its border.
+- Fixed: pages no longer let the desktop show through while they fade in.
+- Fixed: turning the frame cap on while a game was running could make the game fail to present ("Present() failed"), when another overlay such as Steam's had also hooked the game. SiR no longer rewrites another overlay's hook in DirectX games.
+- Fixed: a program installed next to an anti-cheat folder (for example under Program Files) was wrongly reported as protected by anti-cheat.
 
 ## 0.2.0 - 2026-12-27
 

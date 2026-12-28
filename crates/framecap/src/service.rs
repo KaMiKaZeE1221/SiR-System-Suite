@@ -265,9 +265,15 @@ fn anti_cheat(path: &Path, name: &str) -> Option<&'static str> {
     if name.ends_with("_eac.exe") || name.contains("easyanticheat") {
         return Some("Easy Anti-Cheat");
     }
+    // Look in the game's own folder and a couple above it, but stop at folders
+    // that hold many programs (Program Files, steamapps\common, a drive root):
+    // an anti-cheat folder there belongs to some other game.
     let mut dir = path.parent();
     for _ in 0..3 {
         let Some(current) = dir else { break };
+        if shared_folder(current) {
+            break;
+        }
         if let Ok(entries) = std::fs::read_dir(current) {
             for entry in entries.flatten() {
                 let file = entry.file_name().to_string_lossy().to_lowercase();
@@ -282,6 +288,16 @@ fn anti_cheat(path: &Path, name: &str) -> Option<&'static str> {
         dir = current.parent();
     }
     None
+}
+
+fn shared_folder(dir: &Path) -> bool {
+    let Some(name) = dir.file_name() else { return true }; // a drive root
+    let name = name.to_string_lossy().to_lowercase();
+    matches!(
+        name.as_str(),
+        "program files" | "program files (x86)" | "common" | "steamapps" | "steamlibrary" | "steam" | "games" | "epic games"
+            | "appdata" | "local" | "roaming" | "programs" | "users" | "windowsapps" | "xboxgames"
+    ) || dir.parent().is_some_and(|parent| parent.file_name().is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case("users")))
 }
 
 const GRAPHICS: &[&str] = &["dxgi.dll", "d3d9.dll", "opengl32.dll", "vulkan-1.dll", "d3d11.dll", "d3d12.dll"];

@@ -678,6 +678,10 @@ impl NativeMonitorApp {
         }
         let t = bus::motion::view_progress(now - born, 0.22);
         if t < 1.0 {
+            // The window itself is see-through (for its rounded corners), so lay an
+            // opaque backdrop under the fading page or the desktop would show.
+            let rect = ui.available_rect_before_wrap();
+            ui.painter().rect_filled(rect, 0.0, self.theme.bg);
             ui.multiply_opacity(crate::motion::ease_out(t));
             ctx.request_repaint();
         }
