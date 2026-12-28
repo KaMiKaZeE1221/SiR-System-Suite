@@ -1051,7 +1051,13 @@ pub fn text_input_styled(
     } else {
         regular(theme, 12.0)
     };
-    let inner = rect.shrink2(Vec2::new(if compact { 3.0 } else { 11.0 }, 0.0));
+    // One text row tall and centred, so text and placeholder sit on the middle line.
+    let row = ui.painter().layout_no_wrap("Ag".to_owned(), font.clone(), Color32::WHITE).size().y.min(rect.height());
+    let pad = if compact { 3.0 } else { 11.0 };
+    let inner = Rect::from_min_max(
+        Pos2::new(rect.left() + pad, rect.center().y - row / 2.0),
+        Pos2::new(rect.right() - pad, rect.center().y + row / 2.0),
+    );
     let align = if style == FieldStyle::Centered {
         egui::Align2::CENTER_CENTER
     } else {
@@ -1077,10 +1083,9 @@ pub fn text_input_styled(
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(inner)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            .layout(egui::Layout::left_to_right(egui::Align::Min)),
     );
-    // Keep the editor no taller than the field so its text stays centred.
-    child.spacing_mut().interact_size.y = inner.height().min(child.spacing().interact_size.y);
+    child.spacing_mut().interact_size.y = row;
     let response = child.add(edit);
     let border = if response.has_focus() {
         theme.accent

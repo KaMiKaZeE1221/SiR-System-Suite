@@ -859,6 +859,78 @@ impl NativeMonitorApp {
             layout.overlay.value_color = fresh.value;
             self.mark_dirty();
         }
+        self.suite_colors_ui(ui, theme);
+    }
+
+    /// Suite-wide colours with colour pickers: accent, background, side menu,
+    /// cards, borders and text. Each one starts at the theme's own colour and
+    /// only overrides it once changed.
+    fn suite_colors_ui(&mut self, ui: &mut Ui, theme: &Theme) {
+        ui.add_space(10.0);
+        kit::caption(ui, theme, if self.theme.dark { "Suite colours (Dark)" } else { "Suite colours (Light)" });
+        ui.add_space(4.0);
+        let current = &self.theme;
+        let rgb = |color: Color32| [color.r(), color.g(), color.b()];
+        let before = [
+            rgb(current.accent),
+            rgb(current.bg),
+            rgb(current.header_bg),
+            rgb(current.card),
+            rgb(current.outline),
+            rgb(current.text),
+            rgb(current.muted),
+        ];
+        let mut values = before;
+        let changed = {
+            let [accent, background, sidebar, card, border, text, muted] = &mut values;
+            let mut items: [(&str, &mut [u8; 3]); 7] = [
+                ("Accent", accent),
+                ("Background", background),
+                ("Side menu", sidebar),
+                ("Cards & panels", card),
+                ("Borders", border),
+                ("Text", text),
+                ("Secondary text", muted),
+            ];
+            kit::color_grid(ui, theme, 120.0, 8.0, &mut items)
+        };
+        let dark = self.theme.dark;
+        let layout = &mut self.settings.layout;
+        let colors = if dark { &mut layout.suite_colors_dark } else { &mut layout.suite_colors_light };
+        if changed {
+            let slots: [&mut Option<[u8; 3]>; 7] = [
+                &mut colors.accent,
+                &mut colors.background,
+                &mut colors.sidebar,
+                &mut colors.card,
+                &mut colors.border,
+                &mut colors.text,
+                &mut colors.muted,
+            ];
+            for ((slot, value), old) in slots.into_iter().zip(values).zip(before) {
+                if value != old {
+                    *slot = Some(value);
+                }
+            }
+        }
+        let has_custom = !colors.is_empty();
+        note_gap(ui);
+        kit::note(
+            ui,
+            theme,
+            "These colours apply to every page of the suite: the side menu, cards, text and the accent used for buttons, switches and highlights. Light and Dark keep their own set. Click a colour to pick a new one.",
+        );
+        let mut reset = false;
+        if has_custom {
+            note_gap(ui);
+            reset = kit::button(ui, theme, "", "Reset suite colours", ButtonKind::Normal).clicked();
+        }
+        if reset {
+            *colors = crate::config::SuiteColors::default();
+        }
+        if changed || reset {
+            self.mark_dirty();
+        }
     }
 
     fn section_layout(&mut self, ui: &mut Ui, theme: &Theme) {

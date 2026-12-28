@@ -44,7 +44,7 @@ const MONITOR_TABS: &[Tab] = &[
     Tab { key: "dashboard", label: "Dashboard", desc: "Card layout, fonts and colours", glyph: icon::SPEEDOMETER2, sections: &["Layout", "Font Settings", "Style", "Custom Colors"] },
     Tab { key: "sensors", label: "Sensors", desc: "Sources, refresh and selection", glyph: icon::ACTIVITY, sections: &["Refresh Rate", "Sensor Sources", "Ping Host", "Visible Sensors", "Sensor Selection"] },
     Tab { key: "alerts", label: "Alerts", desc: "Sensor threshold alerts", glyph: icon::BELL_FILL, sections: &["Sensor Alerts"] },
-    Tab { key: "framecap", label: "Frame cap", desc: "FPS limits through RTSS", glyph: icon::PC_DISPLAY_HORIZONTAL, sections: &["Frame Cap"] },
+    Tab { key: "framecap", label: "Frame cap", desc: "SiR's own FPS limiter", glyph: icon::PC_DISPLAY_HORIZONTAL, sections: &["Frame Cap"] },
     Tab { key: "overlay", label: "Overlay", desc: "Readings shown over games", glyph: icon::DISPLAY, sections: &["On-Screen Overlay"] },
     Tab { key: "sharing", label: "Web & profiles", desc: "Browser view and saved setups", glyph: icon::GLOBE, sections: &["Web Monitor", "Profiles"] },
 ];
@@ -418,7 +418,7 @@ fn section_description(title: &str) -> &'static str {
         "Visible Sensors" => "Which sensor groups appear as dashboard cards",
         "Sensor Selection" => "Show, hide, rename and reorder single sensors",
         "Sensor Alerts" => "Notify when a reading crosses a limit",
-        "Frame Cap" => "Limit game frame rates with RivaTuner Statistics Server",
+        "Frame Cap" => "Limit game frame rates with SiR's own limiter",
         "Backup / Restore" => "Save every suite setting to one file, or bring them back from one",
         "Profiles" => "Saved sets of settings you can switch between",
         "Web Monitor" => "View the dashboard from a phone or another PC on your network",

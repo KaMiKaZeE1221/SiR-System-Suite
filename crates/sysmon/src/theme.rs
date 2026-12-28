@@ -290,7 +290,58 @@ impl Theme {
             theme.input_border = Color32::from_rgb(0xc9, 0xce, 0xcb);
             theme.settings_icon = accent;
         }
+        theme.apply_suite_colors(if dark { &layout.suite_colors_dark } else { &layout.suite_colors_light });
         theme
+    }
+
+    /// Applies the suite-wide colour overrides on top of the theme.
+    fn apply_suite_colors(&mut self, colors: &crate::config::SuiteColors) {
+        let blend = |a: Color32, b: Color32, t: f32| a.lerp_to_gamma(b, t);
+        if let Some(accent) = colors.accent {
+            let accent = rgb(accent);
+            let white = Color32::WHITE;
+            self.accent = accent;
+            self.accent_light = blend(accent, white, 0.25);
+            self.tint = accent.gamma_multiply(0.16);
+            self.settings_accent = accent;
+            self.settings_icon = self.accent_light;
+            if !self.dark {
+                self.value = accent;
+                self.title = accent;
+                self.icon = accent;
+                self.panel_card_open = accent.gamma_multiply(0.12);
+            }
+        }
+        if let Some(background) = colors.background {
+            self.bg = rgb(background);
+            self.panel = blend(rgb(background), self.text, 0.03);
+        }
+        if let Some(sidebar) = colors.sidebar {
+            self.header_bg = rgb(sidebar);
+        }
+        if let Some(card) = colors.card {
+            let card = rgb(card);
+            self.card = card;
+            self.panel_card = card;
+            self.panel_row = blend(card, self.bg, 0.5);
+            self.button = blend(card, self.text, 0.04);
+            self.button_hover = blend(card, self.text, 0.09);
+        }
+        if let Some(border) = colors.border {
+            let border = rgb(border);
+            self.outline = border;
+            self.button_border = border;
+            self.input_border = border;
+            self.title_sep = blend(border, self.bg, 0.4);
+            self.row_sep = blend(border, self.bg, 0.55);
+        }
+        if let Some(text) = colors.text {
+            self.text = rgb(text);
+            self.label = rgb(text);
+        }
+        if let Some(muted) = colors.muted {
+            self.muted = rgb(muted);
+        }
     }
 
     /// The Control Panel sidebar draws with the Settings palette: Electron sets `--accent` to

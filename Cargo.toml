@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/suite", "crates/bus", "crates/sysmon", "crates/taskmgr", "crates/latency"]
+members = ["crates/suite", "crates/bus", "crates/sysmon", "crates/taskmgr", "crates/latency", "crates/framecap", "crates/framecap-hook"]
 
 [profile.release]
 codegen-units = 1

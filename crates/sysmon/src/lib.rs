@@ -597,6 +597,9 @@ impl NativeMonitorApp {
     ) -> Self {
         let settings_path = platform::config_dir().join("native-settings.json");
         let settings = Settings::load(&settings_path);
+        if settings.frame_cap.enabled {
+            framecap::apply(&settings.frame_cap);
+        }
 
         let repaint = ctx.clone();
         let collector = Collector::start(
@@ -847,10 +850,12 @@ impl NativeMonitorApp {
             .system_theme()
             .is_none_or(|theme| theme == egui::Theme::Dark);
         let key = format!(
-            "{}|{}|{:?}|{}|{}|{}|{}|{}|{}|{:?}",
+            "{}|{}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{}|{:?}",
             layout.mode,
             layout.theme,
             layout.palette,
+            layout.suite_colors_dark,
+            layout.suite_colors_light,
             layout.font_size,
             layout.bold,
             layout.mono_values,
@@ -859,6 +864,14 @@ impl NativeMonitorApp {
             system_dark,
             layout.animations
         );
+        // The other parts install their own egui visuals when the suite's colours
+        // change, even while they are off screen; take ours back on Monitor pages.
+        if self.part == suite::Part::Monitor && key == self.appearance_key {
+            let visuals = ctx.global_style().visuals.clone();
+            if visuals.extreme_bg_color != self.theme.input || visuals.panel_fill != self.theme.bg {
+                self.theme.apply_visuals(ctx);
+            }
+        }
         if key != self.appearance_key {
             self.theme = Theme::from_layout(layout, system_dark);
             self.theme.apply_visuals(ctx);
@@ -1845,11 +1858,12 @@ impl eframe::App for NativeMonitorApp {
         self.apply_appearance(&ctx);
 
         egui::Panel::left("suite-nav")
-            .exact_size(self.nav_width())
+            .exact_size(self.nav_width(&ctx))
             .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(self.theme.header_bg))
             .show(ui, |ui| self.suite_nav(ui));
+        self.page_transition(ui);
         match self.part {
             suite::Part::Monitor => {
                 self.tasks.hosted_settings = false;

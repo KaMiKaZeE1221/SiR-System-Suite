@@ -2,8 +2,14 @@
 
 ## 0.2.1
 
-- **Frame cap:** new Settings → Monitor → Frame cap tab. It caps game frame rates through RivaTuner Statistics Server's own limiter, the same methods RTSS offers: a global FPS limit (fractions such as 141.5 allowed), the limiter mode (async, front edge sync, back edge sync or NVIDIA Reflex), scanline sync, and per-game caps. RTSS must be installed and running, and the suite must run as administrator to change RTSS's profiles. Turning the frame cap off clears only the limits SiR set.
+- **Frame cap, SiR's own.** A new Settings → Monitor → Frame cap tab caps game frame rates with SiR's own limiter, without RivaTuner Statistics Server. Like RTSS it loads a small helper into the game and holds each frame back at the present call. It offers a global FPS limit (fractions such as 141.5 allowed), three limiter modes (async, front edge sync and back edge sync), scanline sync, per-game caps and a never-cap list. It works with DirectX 9, 10, 11 and 12, OpenGL and Vulkan games, 64-bit and 32-bit, and keeps working when RTSS is running too. Games protected by Easy Anti-Cheat or BattlEye are left alone. A **Running now** list shows each capped game, its graphics API and its current frame rate.
+- **Suite colours.** Settings → General → Appearance has colour pickers for the accent, background, side menu, cards and panels, borders, text and secondary text. They change every page of the suite, Light and Dark keep their own set, and **Reset suite colours** puts the theme's colours back.
+- **Animations everywhere.** Pages and settings tabs fade in when they open, the side menu slides open and shut, and menu groups fold and unfold smoothly with a turning arrow. The animation switches and speed in Settings → General → Appearance cover these too.
+- **Network pages:** the LIVE tag is gone. The web dashboard and pause buttons now sit in each page's button row, in the same style as the other buttons.
+- **Search boxes:** the placeholder text (such as "Search processes") now sits centred beside the magnifier and the Ctrl K badge in every search box.
+- **Targets:** the LAN and WAN tags have a gap after the target's name and are centred on its line.
 - **Latency:** the target names above the live latency chart no longer repeat each target's latency, which the target cards below already show.
+- Fixed: after changing the colours, the settings search box could lose its border.
 
 ## 0.2.0 - 2026-12-27
 

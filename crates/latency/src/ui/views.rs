@@ -100,14 +100,19 @@ impl App {
             format!("Monitoring {} {} · every {}", enabled_count, if enabled_count == 1 { "target" } else { "targets" }, interval)
         };
         let show_tiles = self.s.show_tiles;
-        let buttons = [
+        let own = [
             (Some(if show_tiles { Icon::EyeOff } else { Icon::Eye }), if show_tiles { "Hide summary" } else { "Show summary" }),
             (Some(if paused { Icon::Play } else { Icon::Pause }), if paused { "Resume" } else { "Pause" }),
             (Some(Icon::Plus), "Add target"),
         ];
-        let rects = self.action_rects(ui, c, &buttons);
-        let actions_w = rects.last().map(|r| r.right()).unwrap_or(c.right()) - rects.first().map(|r| r.left()).unwrap_or(c.right());
+        let extra = self.suite_buttons(false);
+        let all: Vec<_> = extra.iter().copied().chain(own.iter().copied()).collect();
+        let all_rects = self.action_rects(ui, c, &all);
+        let actions_w = all_rects.last().map(|r| r.right()).unwrap_or(c.right()) - all_rects.first().map(|r| r.left()).unwrap_or(c.right());
         let mut y = c.top() + self.view_head(ui, c, "Overview", &sub, actions_w, f32::INFINITY);
+        self.suite_buttons_ui(ui, &ctx, &all_rects[..extra.len()], false);
+        let rects = &all_rects[extra.len()..];
+        let buttons = own;
         let r = self.kit.btn(ui, rects[0], Id::new("ov-tiles"), BtnKind::Ghost, buttons[0].0, buttons[0].1, false, true);
         if r.on_hover_text(if show_tiles { "Hide summary cards" } else { "Show summary cards" }).clicked() {
             self.push(json!({ "showTiles": !show_tiles }));
@@ -698,9 +703,13 @@ impl App {
             (if detecting { None } else { Some(Icon::Refresh) }, if detecting { "Detecting…" } else { "Detect network" }),
             (Some(Icon::Plus), "Add target"),
         ];
-        let rects = self.action_rects(ui, c, &buttons);
-        let actions_w = rects[1].right() - rects[0].left();
+        let extra = self.suite_buttons(true);
+        let all: Vec<_> = extra.iter().copied().chain(buttons.iter().copied()).collect();
+        let all_rects = self.action_rects(ui, c, &all);
+        let actions_w = all_rects[all_rects.len() - 1].right() - all_rects[0].left();
         let mut y = c.top() + self.view_head(ui, c, "Targets", "Probe local devices and internet endpoints side by side.", actions_w, f32::INFINITY);
+        self.suite_buttons_ui(ui, &ctx, &all_rects[..extra.len()], true);
+        let rects = &all_rects[extra.len()..];
         if self.kit.btn(ui, rects[0], Id::new("tg-detect"), BtnKind::Ghost, buttons[0].0, buttons[0].1, false, !detecting).clicked() {
             self.detect_network();
         }
@@ -784,7 +793,8 @@ impl App {
             let catf = fl(Face::Text, W::B700, 9.0, 0.05);
             let base = nr.top() + self.kit.ascent(ui, &nf);
             if nr.right() < xs[0] + widths[0] + 30.0 {
-                self.kit.text_baseline(&rui, nr.right(), base, if host.category == "wan" { "WAN" } else { "LAN" }, &catf, p.dim);
+                let _ = base;
+                self.kit.text(&rui, Pos2::new(nr.right() + 7.0, cy), Align2::LEFT_CENTER, if host.category == "wan" { "WAN" } else { "LAN" }, &catf, p.dim);
             }
             let addr = format!("{}{}", host.address, if host.mode == "tcp" { format!(":{}", host.port) } else { String::new() });
             let af = f(Face::Mono, W::R400, 11.0);
@@ -952,9 +962,13 @@ impl App {
         let ctx = ui.ctx().clone();
         let p = self.kit.pal.clone();
         let buttons = [(Some(Icon::Download), "Export session"), (Some(Icon::Folder), "Open folder")];
-        let rects = self.action_rects(ui, c, &buttons);
-        let actions_w = rects[1].right() - rects[0].left();
+        let extra = self.suite_buttons(true);
+        let all: Vec<_> = extra.iter().copied().chain(buttons.iter().copied()).collect();
+        let all_rects = self.action_rects(ui, c, &all);
+        let actions_w = all_rects[all_rects.len() - 1].right() - all_rects[0].left();
         let mut y = c.top() + self.view_head(ui, c, "Logging", "Keep a durable record of every probe, ready for Excel or a script.", actions_w, f32::INFINITY);
+        self.suite_buttons_ui(ui, &ctx, &all_rects[..extra.len()], true);
+        let rects = &all_rects[extra.len()..];
         if self.kit.btn(ui, rects[0], Id::new("lg-export"), BtnKind::Ghost, buttons[0].0, buttons[0].1, false, true).clicked() {
             self.export_session();
         }

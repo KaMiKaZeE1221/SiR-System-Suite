@@ -643,15 +643,18 @@ impl Kit {
         }
         self.bg(ui, rect, 8.0, &[Layer::Solid(bgc)], Some(border));
         let fnt = if mono { font(Face::Mono, W::R400, 12.0) } else { font(Face::Text, W::M500, 12.0) };
-        let inner = Rect::from_min_max(Pos2::new(rect.left() + 10.0, rect.top()), Pos2::new(rect.right() - 8.0, rect.bottom()));
+        // One text row tall and centred in the field; the placeholder uses the
+        // field's own font so it sits on the same line as typed text.
+        let row = ui.painter().layout_no_wrap("Ag".to_owned(), fnt.clone(), egui::Color32::WHITE).size().y.min(rect.height());
+        let inner = Rect::from_min_max(Pos2::new(rect.left() + 10.0, rect.center().y - row / 2.0), Pos2::new(rect.right() - 8.0, rect.center().y + row / 2.0));
         let edit = egui::TextEdit::singleline(value)
             .id(id)
             .frame(egui::Frame::NONE)
-            .font(fnt)
+            .font(fnt.clone())
             .text_color(p.text.c32())
             .vertical_align(egui::Align::Center)
             .margin(egui::Margin::ZERO)
-            .hint_text(egui::RichText::new(placeholder).color(p.dim.c32()))
+            .hint_text(egui::RichText::new(placeholder).font(fnt).color(p.dim.c32()))
             .desired_width(inner.width());
         ui.put(inner, edit)
     }

@@ -39,7 +39,7 @@ if (-not $makensis) {
 }
 
 $sourceDirectory = Join-Path $repoRoot 'target\release'
-foreach ($required in @('sir-system-suite.exe', 'sensor-host\SiR.SensorHost.exe', 'sensor-host\PawnIO_setup.exe', 'network-engine\PulseNetworkEngine.exe', 'network-engine\WinDivert64.sys')) {
+foreach ($required in @('sir-system-suite.exe', 'sensor-host\SiR.SensorHost.exe', 'sensor-host\PawnIO_setup.exe', 'network-engine\PulseNetworkEngine.exe', 'network-engine\WinDivert64.sys', 'framecap\sir_framecap64.dll', 'framecap\sir_framecap32.dll', 'framecap\sir-framecap-inject32.exe')) {
     if (-not (Test-Path -LiteralPath (Join-Path $sourceDirectory $required))) {
         throw "Missing build output: $required"
     }

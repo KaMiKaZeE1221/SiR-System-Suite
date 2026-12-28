@@ -425,7 +425,16 @@ impl NativeMonitorApp {
         let theme = self.theme.clone();
         let rect = ui.max_rect();
         let painter = ui.painter().clone();
-        let collapsed = self.suite_state.nav_collapsed;
+        // Labels show while the column is wider than its collapsed size; they fade
+        // out as it slides shut and in as it opens.
+        let collapse_t = self.nav_collapse_t(&ctx);
+        let collapsed = collapse_t > 0.5;
+        let label_alpha = (1.0 - collapse_t * 2.0).clamp(0.0, 1.0);
+        let label_painter = {
+            let mut painter = ui.painter().clone();
+            painter.multiply_opacity(label_alpha);
+            painter
+        };
         painter.rect_filled(rect, 0.0, theme.header_bg);
         painter.vline(
             rect.right() - 0.5,
@@ -453,6 +462,7 @@ impl NativeMonitorApp {
         }
         if !collapsed {
             let x = mark.right() + 10.0;
+            let painter = &label_painter;
             painter.text(
                 Pos2::new(x, mark.center().y - 8.0),
                 Align2::LEFT_CENTER,
@@ -480,6 +490,8 @@ impl NativeMonitorApp {
         let mut toggle_group = None;
         for (caption, pages) in GROUPS {
             let folded = !collapsed && self.suite_state.closed_groups.iter().any(|closed| closed == caption);
+            // 1 = open, 0 = folded; the group's other pages slide away and back.
+            let open_t = crate::motion::ease_out(ctx.animate_bool_with_time(Id::new(("suite-nav-fold", caption)), !folded, bus::motion::dur(0.18)));
             if collapsed {
                 painter.hline(x0 + 6.0..=x1 - 6.0, y + 6.0, Stroke::new(1.0, theme.row_sep));
                 y += 12.0;
@@ -494,6 +506,7 @@ impl NativeMonitorApp {
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 let color = if hover { theme.text } else { theme.muted };
+                let painter = &label_painter;
                 painter.text(
                     Pos2::new(x0 + 8.0, head.center().y),
                     Align2::LEFT_CENTER,
@@ -501,23 +514,32 @@ impl NativeMonitorApp {
                     crate::theme::Theme::fixed_bold(10.0),
                     color,
                 );
-                painter.text(
-                    Pos2::new(x1 - 10.0, head.center().y),
-                    Align2::CENTER_CENTER,
-                    if folded { "\u{F282}" } else { "\u{F286}" },
-                    crate::theme::Theme::fixed_icon(10.0),
-                    color,
-                );
+                // The chevron turns as the group folds and unfolds.
+                let galley = painter.layout_no_wrap("\u{F286}".to_owned(), crate::theme::Theme::fixed_icon(10.0), color);
+                let size = galley.size();
+                let angle = std::f32::consts::PI * (1.0 - open_t);
+                let centre = Pos2::new(x1 - 10.0, head.center().y);
+                let pos = centre - egui::emath::Rot2::from_angle(angle) * (size / 2.0);
+                painter.add(egui::epaint::TextShape::new(pos, galley, color).with_angle(angle));
                 if response.on_hover_text(if folded { "Show this group" } else { "Fold this group" }).clicked() {
                     toggle_group = Some(caption);
                 }
                 y += 26.0;
             }
-            for &page in pages.iter().filter(|page| !folded || **page == current) {
+            for &page in pages.iter() {
+                // While a group folds, its other pages shrink to nothing; the open page stays.
+                let scale = if page == current || collapsed { 1.0 } else { open_t };
+                if scale <= 0.001 {
+                    continue;
+                }
                 if y + item_h > items_bottom {
                     break;
                 }
                 let item = Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x1, y + item_h));
+                let clip = Rect::from_min_max(Pos2::new(rect.left(), y), Pos2::new(rect.right(), y + (item_h + 2.0) * scale));
+                let mut item_painter = painter.with_clip_rect(clip);
+                item_painter.multiply_opacity(scale);
+                let painter = &item_painter;
                 let id = Id::new(("suite-nav", page as u8));
                 let response = ui.interact(item, id, Sense::click());
                 let active = page == current;
@@ -551,6 +573,8 @@ impl NativeMonitorApp {
                     icon_color,
                 );
                 if !collapsed {
+                    let mut painter = painter.clone();
+                    painter.multiply_opacity(label_alpha);
                     painter.text(
                         Pos2::new(item.left() + 38.0, item.center().y),
                         Align2::LEFT_CENTER,
@@ -563,10 +587,10 @@ impl NativeMonitorApp {
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
                 let response = if collapsed { response.on_hover_text(label) } else { response };
-                if response.clicked() {
+                if response.clicked() && scale > 0.5 {
                     clicked = Some(page);
                 }
-                y += item_h + 2.0;
+                y += (item_h + 2.0) * scale;
             }
             y += 4.0;
         }
@@ -599,6 +623,7 @@ impl NativeMonitorApp {
             theme.muted,
         );
         if !collapsed {
+            let painter = &label_painter;
             painter.text(
                 Pos2::new(x1 - 4.0, toggle.center().y),
                 Align2::RIGHT_CENTER,
@@ -619,8 +644,43 @@ impl NativeMonitorApp {
         }
     }
 
-    pub(crate) fn nav_width(&self) -> f32 {
-        if self.suite_state.nav_collapsed { 60.0 } else { 212.0 }
+    /// The navigation column's width, sliding between 212 and 60 px when it is
+    /// collapsed or expanded.
+    pub(crate) fn nav_width(&self, ctx: &egui::Context) -> f32 {
+        let t = self.nav_collapse_t(ctx);
+        212.0 + (60.0 - 212.0) * crate::motion::ease_out(t)
+    }
+
+    /// 0 = expanded, 1 = collapsed, animated.
+    fn nav_collapse_t(&self, ctx: &egui::Context) -> f32 {
+        ctx.animate_bool_with_time(Id::new("suite-nav-collapse"), self.suite_state.nav_collapsed, bus::motion::dur(0.2))
+    }
+
+    /// Fades a page in when it (or a settings tab) opens, on every page of the
+    /// suite. The Latency pages keep their own transition.
+    pub(crate) fn page_transition(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let page = self.current_page();
+        let state = &self.suite_state;
+        let key = format!("{}|{}|{}|{}|{}", page as u8, state.monitor_tab, state.system_tab, state.network_tab, state.general_tab);
+        let id = Id::new("suite-page-transition");
+        let now = ctx.input(|input| input.time);
+        let born = ctx.data_mut(|data| {
+            let entry = data.get_temp_mut_or_insert_with(id, || (key.clone(), f64::NEG_INFINITY));
+            if entry.0 != key {
+                *entry = (key.clone(), now);
+            }
+            entry.1
+        });
+        let own_transition = self.part == Part::Latency && !self.network_control_tab_open();
+        if own_transition || !born.is_finite() {
+            return;
+        }
+        let t = bus::motion::view_progress(now - born, 0.22);
+        if t < 1.0 {
+            ui.multiply_opacity(crate::motion::ease_out(t));
+            ctx.request_repaint();
+        }
     }
 }
 

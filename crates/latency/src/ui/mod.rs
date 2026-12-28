@@ -789,12 +789,9 @@ impl App {
         let ctx = ui.ctx().clone();
         let p = self.kit.pal.clone();
         if embedded {
-            // In the suite there is no bar: the live status and pause button sit on
-            // the eyebrow line, where the other pages show theirs.
-            let _ = &p;
-            let cy = rect.top() + EYEBROW_Y;
-            let pause_r = Rect::from_center_size(Pos2::new(rect.right() - 18.0 - 15.0, cy), Vec2::splat(30.0));
-            self.topbar_actions(ui, &ctx, pause_r, cy);
+            // In the suite there is no bar: the web dashboard and pause buttons sit in
+            // each page's own button row (see `suite_buttons`), styled like the rest.
+            let _ = (&p, rect);
             return;
         }
 
@@ -1534,6 +1531,51 @@ impl App {
         let text_h = 28.75 + 4.0 + sub_h;
         let actions_h = if actions_w > 0.0 { 3.0 + 36.0 } else { 0.0 };
         text_h.max(actions_h) + 22.0
+    }
+
+    /// The web dashboard (and, where the page has none, pause) buttons that lead
+    /// each page's button row inside the suite. Empty in the standalone app, which
+    /// keeps them in its top bar.
+    fn suite_buttons(&self, with_pause: bool) -> Vec<(Option<Icon>, &'static str)> {
+        if !bus::embedded() {
+            return Vec::new();
+        }
+        let mut out = vec![(Some(Icon::Globe), "Web dashboard")];
+        if with_pause {
+            let paused = self.core.paused();
+            out.push((Some(if paused { Icon::Play } else { Icon::Pause }), if paused { "Resume" } else { "Pause" }));
+        }
+        out
+    }
+
+    /// Draws and handles the buttons from `suite_buttons` in `rects`.
+    fn suite_buttons_ui(&mut self, ui: &mut Ui, ctx: &egui::Context, rects: &[Rect], with_pause: bool) {
+        let Some(web_r) = rects.first().copied() else { return };
+        let info = self.core.web_info();
+        let running = info.get("running").and_then(Value::as_bool).unwrap_or(false);
+        let error = info.get("error").map(|e| !e.is_null()).unwrap_or(false);
+        let title = if !self.s.web.enabled {
+            "Web dashboard is off (click to open Web access settings)"
+        } else if error {
+            "Web dashboard error (click for details)"
+        } else if running {
+            "Web dashboard is active (click to open)"
+        } else {
+            "Web dashboard is starting (click for details)"
+        };
+        if self.kit.btn(ui, web_r, Id::new("suite-web"), crate::ui::kit::BtnKind::Ghost, Some(Icon::Globe), "Web dashboard", false, true).on_hover_text(title).clicked() {
+            self.web_quick(ctx);
+        }
+        if with_pause {
+            if let Some(pause_r) = rects.get(1).copied() {
+                let paused = self.core.paused();
+                let label = if paused { "Resume" } else { "Pause" };
+                let resp = self.kit.btn(ui, pause_r, Id::new("suite-pause"), crate::ui::kit::BtnKind::Ghost, Some(if paused { Icon::Play } else { Icon::Pause }), label, false, true);
+                if resp.on_hover_text(if paused { "Resume monitoring" } else { "Pause monitoring" }).clicked() {
+                    self.core.toggle_pause();
+                }
+            }
+        }
     }
 
     /// Lays out right-aligned `.btn`s; returns their rects (left to right).

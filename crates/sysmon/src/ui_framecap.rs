@@ -1,37 +1,43 @@
-//! Settings → Monitor → Frame cap: the RTSS-driven frame rate limiter.
+//! Settings → Monitor → Frame cap: SiR's own frame rate limiter.
 
 use std::time::{Duration, Instant};
 
-use eframe::egui::{Color32, Id, Ui};
+use eframe::egui::{Color32, Ui};
 
 use crate::{
     NativeMonitorApp,
-    framecap::{self, AppCap, MODES, RtssStatus},
+    framecap::{self, AppCap, MODES, ServiceStatus},
     kit::{self, ButtonKind, CardStyle},
-    theme::{Theme, icon},
+    theme::Theme,
 };
 
-/// UI-only state kept in egui's memory: RTSS status (refreshed every few
-/// seconds), the "add a game" draft and the last result message.
+/// UI-only state kept in egui's memory: the limiter status (refreshed every
+/// second), the "add a game" draft and the never-cap draft.
 #[derive(Clone, Default)]
 struct Ui_ {
-    status: Option<(Instant, RtssStatus)>,
+    status: Option<(Instant, ServiceStatus)>,
     new_exe: String,
     new_fps: f64,
-    message: Option<(String, bool)>,
+    exclude_draft: Option<String>,
 }
 
 fn gap(ui: &mut Ui) {
     ui.add_space(8.0);
 }
 
+fn trim(fps: f64) -> String {
+    let text = format!("{fps:.1}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
 impl NativeMonitorApp {
     pub(crate) fn section_frame_cap(&mut self, ui: &mut Ui, theme: &Theme) {
-        let key = Id::unique("frame-cap-ui");
+        let key = ui.scope_id().with("frame-cap-ui");
         let mut state: Ui_ = ui.data_mut(|data| data.get_temp::<Ui_>(key)).unwrap_or_else(|| Ui_ { new_fps: 60.0, ..Default::default() });
-        if state.status.as_ref().is_none_or(|(when, _)| when.elapsed() > Duration::from_secs(3)) {
+        if state.status.as_ref().is_none_or(|(when, _)| when.elapsed() > Duration::from_secs(1)) {
             state.status = Some((Instant::now(), framecap::status()));
         }
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
         let status = state.status.as_ref().map(|(_, status)| status.clone()).unwrap_or_default();
         let green = Color32::from_rgb(0x19, 0xdb, 0x63);
         let amber = Color32::from_rgb(0xf5, 0xa5, 0x24);
@@ -39,40 +45,13 @@ impl NativeMonitorApp {
         kit::note(
             ui,
             theme,
-            "Caps the frame rate of games with RivaTuner Statistics Server's own limiter, the same way RTSS does it. SiR writes the limit into RTSS's profiles; RTSS does the capping, so it must be installed and running.",
+            "SiR's own frame limiter. It loads into each capped game and holds every finished frame back until the next one is due, for DirectX 9, 10, 11 and 12, OpenGL and Vulkan games, 64 and 32-bit. Changes apply to running games within a second.",
         );
-        gap(ui);
-        if !status.installed {
-            kit::note_colored(ui, theme, "RivaTuner Statistics Server is not installed. Install it (it comes with MSI Afterburner, or on its own from Guru3D), then come back here.", amber);
-            gap(ui);
-            if kit::button(ui, theme, icon::BOX_ARROW_UP_RIGHT, "Get RivaTuner Statistics Server", ButtonKind::Normal).clicked() {
-                let _ = crate::bridge::open_external("https://www.guru3d.com/download/rtss-rivatuner-statistics-server-download/");
-            }
-            ui.data_mut(|data| data.insert_temp(key, state));
-            return;
-        }
-        let line = format!(
-            "RTSS {} · {}{}",
-            if status.version.is_empty() { "installed".to_owned() } else { format!("v{}", status.version) },
-            if status.running { "running" } else { "not running" },
-            if status.writable { "" } else { " · run SiR System Suite as administrator to change its profiles" },
-        );
-        kit::note_colored(ui, theme, &line, if status.running && status.writable { green } else { amber });
-        if !status.running {
-            gap(ui);
-            if kit::button(ui, theme, icon::PLAY_FILL, "Start RTSS", ButtonKind::Normal).clicked() {
-                state.message = Some(match framecap::start_rtss() {
-                    Ok(()) => ("Starting RTSS…".into(), false),
-                    Err(error) => (error, true),
-                });
-                state.status = None;
-            }
-        }
         gap(ui);
 
         let mut changed = false;
         let cap = &mut self.settings.frame_cap;
-        if kit::switch_row_styled(ui, theme, "Enable frame cap", &mut cap.enabled, status.writable, CardStyle::Highlight) {
+        if kit::switch_row_styled(ui, theme, "Enable frame cap", &mut cap.enabled, true, CardStyle::Highlight) {
             changed = true;
         }
         gap(ui);
@@ -82,8 +61,8 @@ impl NativeMonitorApp {
             ui.spacing_mut().item_spacing.x = 10.0;
             ui.vertical(|ui| {
                 ui.set_width(half);
-                kit::caption(ui, theme, "Frame rate limit (FPS, 0 = no limit)");
-                changed |= kit::number_input(ui, theme, Id::unique("frame-cap-fps"), &mut cap.fps, 0.0..=1000.0, 3, "e.g. 141", half);
+                kit::caption(ui, theme, "Frame rate limit for every game (FPS, 0 = none)");
+                changed |= kit::number_input(ui, theme, ui.scope_id().with("frame-cap-fps"), &mut cap.fps, 0.0..=1000.0, 3, "e.g. 141", half);
             });
             ui.vertical(|ui| {
                 ui.set_width(half);
@@ -95,7 +74,7 @@ impl NativeMonitorApp {
         gap(ui);
         kit::caption(ui, theme, "Scanline sync (line number, 0 = off; negative counts up from the bottom)");
         let mut scanline = cap.scanline as f64;
-        if kit::number_input(ui, theme, Id::unique("frame-cap-scanline"), &mut scanline, -4320.0..=4320.0, 0, "0", width) {
+        if kit::number_input(ui, theme, ui.scope_id().with("frame-cap-scanline"), &mut scanline, -4320.0..=4320.0, 0, "0", width) {
             cap.scanline = scanline.round() as i32;
             changed = true;
         }
@@ -103,24 +82,24 @@ impl NativeMonitorApp {
         kit::note(
             ui,
             theme,
-            "Async adds the least load. Front and back edge sync pace frames more evenly (back edge gives the smoothest frame times, front edge the lower latency). NVIDIA Reflex uses Reflex's own limiter on GeForce cards in games that support it. Scanline sync locks the tear line to one place without V-Sync.",
+            "Async waits after each frame with a plain sleep: the least CPU load. Front edge sync also waits after the frame but finishes the wait precisely, so the next frame starts on time (lower input lag). Back edge sync waits just before the frame is shown, so frames reach the screen at even intervals (the smoothest, about a frame more lag). Scanline sync replaces the frame rate limit: each frame is shown when the display reaches that line, which keeps the tear line in one place without V-Sync. Use it with V-Sync off.",
         );
 
         // Per-game caps.
         gap(ui);
         kit::separator(ui, theme);
         gap(ui);
-        kit::caption(ui, theme, "Per-game caps (win over the limit above)");
+        kit::caption(ui, theme, "Per-game caps (win over the limit above; these games are capped even with no global limit)");
+        let exe_width = (width - 120.0 - 100.0 - 16.0).max(120.0);
         let mut remove = None;
         for (index, app) in cap.apps.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                let exe_width = (width - 120.0 - 90.0 - 16.0).max(120.0);
                 // Applied when the field loses focus, not on every key.
                 if kit::text_input(ui, theme, &mut app.exe, "game.exe", exe_width).lost_focus() {
                     changed = true;
                 }
-                changed |= kit::number_input(ui, theme, Id::unique(("frame-cap-app-fps", index)), &mut app.fps, 0.0..=1000.0, 3, "FPS", 120.0);
+                changed |= kit::number_input(ui, theme, ui.scope_id().with(("frame-cap-app-fps", index)), &mut app.fps, 0.0..=1000.0, 3, "FPS", 120.0);
                 if kit::button_auto(ui, theme, "Remove", ButtonKind::Danger).clicked() {
                     remove = Some(index);
                 }
@@ -133,9 +112,8 @@ impl NativeMonitorApp {
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            let exe_width = (width - 120.0 - 90.0 - 16.0).max(120.0);
             kit::text_input(ui, theme, &mut state.new_exe, "Game executable, e.g. game.exe", exe_width);
-            kit::number_input(ui, theme, Id::unique("frame-cap-new-fps"), &mut state.new_fps, 0.0..=1000.0, 3, "FPS", 120.0);
+            kit::number_input(ui, theme, ui.scope_id().with("frame-cap-new-fps"), &mut state.new_fps, 0.0..=1000.0, 3, "FPS", 120.0);
             let name = state.new_exe.trim().to_owned();
             let valid = name.to_lowercase().ends_with(".exe") && !cap.apps.iter().any(|app| app.exe.eq_ignore_ascii_case(&name));
             if kit::button_auto(ui, theme, "Add", ButtonKind::Primary).clicked() && valid {
@@ -145,45 +123,54 @@ impl NativeMonitorApp {
             }
         });
 
+        // Never cap.
+        gap(ui);
+        kit::caption(ui, theme, "Never cap these programs (comma separated)");
+        let draft = state.exclude_draft.get_or_insert_with(|| cap.exclude.join(", "));
+        if kit::text_input(ui, theme, draft, "e.g. launcher.exe, editor.exe", width).lost_focus() {
+            cap.exclude = draft.split(',').map(|name| name.trim().to_lowercase()).filter(|name| !name.is_empty()).collect();
+            state.exclude_draft = None;
+            changed = true;
+        }
+        gap(ui);
+        kit::note(
+            ui,
+            theme,
+            "The global limit applies to programs with a game-sized window that draw with a graphics API. Windows' own programs, browsers, launchers, Discord, OBS and the suite are always left alone. Games protected by Easy Anti-Cheat or BattlEye are skipped automatically, because loading anything into them can get an account banned. Add any other online game with anti-cheat to the never-cap list.",
+        );
+
+        // Live status.
+        gap(ui);
+        kit::separator(ui, theme);
+        gap(ui);
+        kit::caption(ui, theme, "Running now");
+        if let Some(error) = &status.error {
+            kit::note_colored(ui, theme, error, Color32::from_rgb(0xef, 0x44, 0x44));
+        } else if !cap.enabled {
+            kit::note(ui, theme, "The frame cap is off. Games that already have the limiter keep running uncapped.");
+        } else if status.running.is_empty() {
+            kit::note(ui, theme, "No capped game is running. Start one and it shows up here within a few seconds.");
+        }
+        for proc in &status.running {
+            let cap_text = if proc.cap > 0.0 { format!("capped at {}", trim(proc.cap)) } else if cap.enabled && cap.scanline != 0 { "scanline sync".to_owned() } else { "no cap".to_owned() };
+            kit::note_colored(
+                ui,
+                theme,
+                &format!("{}  ·  {}  ·  {} FPS  ·  {}", proc.name, framecap::api_names(proc.apis), trim(proc.fps), cap_text),
+                green,
+            );
+        }
+        for (name, why) in &status.skipped {
+            kit::note_colored(ui, theme, &format!("{name}  ·  not capped: {why}"), amber);
+        }
+
         if changed {
             self.settings.frame_cap.normalize();
             self.mark_dirty();
-            state.message = Some(self.apply_frame_cap(&status));
-        }
-        if let Some((message, error)) = &state.message {
-            gap(ui);
-            kit::note_colored(ui, theme, message, if *error { Color32::from_rgb(0xef, 0x44, 0x44) } else { green });
+            framecap::apply(&self.settings.frame_cap);
+            state.status = None;
+            bus::log::info("Frame cap", if self.settings.frame_cap.enabled { format!("Frame cap on: {} FPS, {} per-game cap(s).", trim(self.settings.frame_cap.fps), self.settings.frame_cap.apps.len()) } else { "Frame cap off.".to_owned() });
         }
         ui.data_mut(|data| data.insert_temp(key, state));
     }
-
-    /// Writes the caps to RTSS; returns the message to show and whether it failed.
-    fn apply_frame_cap(&mut self, status: &RtssStatus) -> (String, bool) {
-        if !status.writable {
-            return ("Not applied: RTSS's profiles can only be changed when SiR System Suite runs as administrator.".into(), true);
-        }
-        match framecap::apply(&self.settings.frame_cap) {
-            Ok(managed) => {
-                self.settings.frame_cap.managed_apps = managed;
-                self.mark_dirty();
-                let cap = &self.settings.frame_cap;
-                let text = if !cap.enabled {
-                    "Frame cap off: the limits SiR set in RTSS are cleared.".to_owned()
-                } else if cap.fps > 0.0 {
-                    format!("Applied: games are capped at {} FPS by RTSS{}.", trim(cap.fps), if cap.apps.is_empty() { String::new() } else { format!(", with {} per-game cap(s)", cap.apps.len()) })
-                } else {
-                    "Applied: no global cap; per-game caps only.".to_owned()
-                };
-                bus::log::info("Frame cap", text.clone());
-                (if status.running { text } else { format!("{text} Start RTSS for it to take effect.") }, false)
-            }
-            Err(error) => (error, true),
-        }
-    }
 }
-
-fn trim(fps: f64) -> String {
-    let text = format!("{fps:.3}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
-

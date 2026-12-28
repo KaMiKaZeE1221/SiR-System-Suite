@@ -444,11 +444,18 @@ pub fn text_input(
     enabled: bool,
 ) -> Response {
     let frame = ui.painter().add(Shape::Noop);
-    let inner = rect.shrink2(Vec2::new(style.padding, 0.0));
-    let mut child = ui.new_child(
-        egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)),
+    // The editor gets a box exactly one text row tall, centred in the field, so the
+    // text and the placeholder sit on the field's middle line (a taller box puts
+    // them at its top).
+    let row = ui.painter().layout_no_wrap("Ag".to_owned(), text_font.clone(), Color32::WHITE).size().y.min(rect.height());
+    let inner = Rect::from_min_max(
+        Pos2::new(rect.left() + style.padding, rect.center().y - row / 2.0),
+        Pos2::new(rect.right() - style.padding, rect.center().y + row / 2.0),
     );
-    child.spacing_mut().interact_size.y = inner.height().min(child.spacing().interact_size.y);
+    let mut child = ui.new_child(
+        egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Min)),
+    );
+    child.spacing_mut().interact_size.y = row;
     let edit = egui::TextEdit::singleline(value)
         .id(id)
         .frame(egui::Frame::NONE)

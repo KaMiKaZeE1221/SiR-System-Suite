@@ -586,6 +586,25 @@ impl FanControlSettings {
     }
 }
 
+/// Colours that change the whole suite: every page, the side menu and the cards.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SuiteColors {
+    pub accent: Option<[u8; 3]>,
+    pub background: Option<[u8; 3]>,
+    pub sidebar: Option<[u8; 3]>,
+    pub card: Option<[u8; 3]>,
+    pub border: Option<[u8; 3]>,
+    pub text: Option<[u8; 3]>,
+    pub muted: Option<[u8; 3]>,
+}
+
+impl SuiteColors {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// The appearance and layout captured by a named profile.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -593,6 +612,10 @@ pub struct Layout {
     pub mode: String,
     pub theme: String,
     pub palette: Palette,
+    /// Suite-wide colour overrides (Settings > General > Appearance), one set for
+    /// Dark and one for Light. Unset colours follow the theme.
+    pub suite_colors_dark: SuiteColors,
+    pub suite_colors_light: SuiteColors,
     pub font_family: String,
     pub font_size: String,
     pub bold: bool,
@@ -669,6 +692,8 @@ impl Default for Layout {
             mode: "dark".into(),
             theme: "green".into(),
             palette: Palette::default(),
+            suite_colors_dark: SuiteColors::default(),
+            suite_colors_light: SuiteColors::default(),
             font_family: "segoe".into(),
             font_size: "large".into(),
             bold: true,

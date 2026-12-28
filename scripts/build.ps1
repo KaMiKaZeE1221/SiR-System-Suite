@@ -42,6 +42,27 @@ if ($LASTEXITCODE -ne 0) {
 $profile = if ($Debug) { 'debug' } else { 'release' }
 $outputDirectory = Join-Path $repoRoot "target\$profile"
 
+# SiR's frame limiter: the DLL loaded into games (64 and 32-bit) and the 32-bit
+# injector, in framecap\ beside the suite.
+$frameCapArguments = @('build', '--manifest-path', (Join-Path $repoRoot 'Cargo.toml'), '-p', 'framecap-hook', '-p', 'framecap')
+if (-not $Debug) {
+    $frameCapArguments += '--release'
+}
+& cargo @frameCapArguments
+if ($LASTEXITCODE -ne 0) {
+    throw "Frame limiter build (64-bit) failed with exit code $LASTEXITCODE."
+}
+& cargo @frameCapArguments --target i686-pc-windows-msvc
+if ($LASTEXITCODE -ne 0) {
+    throw "Frame limiter build (32-bit) failed with exit code $LASTEXITCODE."
+}
+$frameCapOutput = Join-Path $outputDirectory 'framecap'
+New-Item -ItemType Directory -Force -Path $frameCapOutput | Out-Null
+Copy-Item -LiteralPath (Join-Path $outputDirectory 'sir_framecap.dll') -Destination (Join-Path $frameCapOutput 'sir_framecap64.dll') -Force
+$output32 = Join-Path $repoRoot "target\i686-pc-windows-msvc\$profile"
+Copy-Item -LiteralPath (Join-Path $output32 'sir_framecap.dll') -Destination (Join-Path $frameCapOutput 'sir_framecap32.dll') -Force
+Copy-Item -LiteralPath (Join-Path $output32 'sir-framecap-inject.exe') -Destination (Join-Path $frameCapOutput 'sir-framecap-inject32.exe') -Force
+
 $sensorOutput = Join-Path $outputDirectory 'sensor-host'
 if (Test-Path -LiteralPath $sensorOutput) {
     Remove-Item -LiteralPath $sensorOutput -Recurse -Force
@@ -56,4 +77,4 @@ foreach ($file in $engineFiles) {
 }
 
 Write-Host "Built $(Join-Path $outputDirectory 'sir-system-suite.exe')"
-Write-Host "Copied sensor-host and network-engine beside it"
+Write-Host "Copied sensor-host, network-engine and framecap beside it"
