@@ -36,6 +36,7 @@ The Monitor pages come from **SiR System Monitor**. A bundled sensor host built 
 - **Summary mode:** the minimum, average and maximum of every sensor since you last reset the stats. It is handy after a gaming session or a stress test.
 - **Fan Control (experimental):** guarded software control of supported fan channels. Each fan can use firmware control, a manual speed, its own curve or the global curve, with an offset per fan. **Saved curves** switch every fan on the global curve to a different profile in one click. **Return All Fans to BIOS** is always one click away, and an external watchdog hands the fans back to the BIOS if the app ever stops unexpectedly.
 - **On-screen overlay:** a compact always-on-top readout for games, with position, monitor, size, opacity and alert highlighting.
+- **Frame cap:** SiR's own frame rate limiter for DirectX 9 to 12, OpenGL and Vulkan games, with a global limit, per-game caps, three limiter modes and scanline sync. It does not need RivaTuner. Games protected by Easy Anti-Cheat or BattlEye are left alone.
 - **Sensor alerts:** thresholds with severity and cooldown, shown in the app and as Windows notifications.
 - **Web Monitor:** an optional read-only dashboard page for your phone or another computer. It is local-only by default.
 - **Profiles and Discord Rich Presence.**
@@ -74,7 +75,7 @@ The Network pages come from **SiR Latency Monitor**. They probe the devices and 
 
 ## Settings: one place for everything
 
-- **General** covers the whole suite: colour theme and temperature unit, animations, start-up and tray, Discord, performance, logs and cache, backup and restore, and updates.
+- **General** covers the whole suite: colour theme with your own colours, temperature unit, animations, start-up and tray, Discord, Windows notifications, performance, logs and cache, backup and restore, and updates.
 - **Monitor**, **System** and **Network** hold each part's own settings, split into tabs down the left. Network Control is set up under **Settings → Network → Network Control**, next to the other network settings.
 - One **backup** file holds the settings of all three parts. One **log** records sensor, system and network activity. The suite **updates itself** from GitHub releases, checking each installer's SHA-512 before running it.
 

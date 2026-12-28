@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.2.1
+## 0.2.1 - 2026-12-28
 
-- **Frame cap, SiR's own.** A new Settings → Monitor → Frame cap tab caps game frame rates with SiR's own limiter, without RivaTuner Statistics Server. Like RTSS it loads a small helper into the game and holds each frame back at the present call. It offers a global FPS limit (fractions such as 141.5 allowed), three limiter modes (async, front edge sync and back edge sync), scanline sync, per-game caps and a never-cap list. It works with DirectX 9, 10, 11 and 12, OpenGL and Vulkan games, 64-bit and 32-bit, and keeps working when RTSS is running too. Games protected by Easy Anti-Cheat or BattlEye are left alone. A **Running now** list shows each capped game, its graphics API and its current frame rate.
+- **Frame cap, SiR's own.** A new Settings → Monitor → Frame cap tab caps game frame rates with SiR's own limiter, without RivaTuner Statistics Server. Like RTSS it loads a small helper into the game and holds each frame back at the present call. It offers a global FPS limit (fractions such as 141.5 allowed), three limiter modes (async, front edge sync and back edge sync), scanline sync, per-game caps and a never-cap list. It works with DirectX 9, 10, 11 and 12, OpenGL and Vulkan games, 64-bit and 32-bit, and keeps working when RTSS is running too. Vulkan support has not been tried with a real game yet. Games protected by Easy Anti-Cheat or BattlEye are left alone. A **Running now** list shows each capped game, its graphics API and its current frame rate.
 - **Windows notifications.** A new Settings → General → Notifications tab chooses what may notify you (app updates, sensor alerts, latency and packet-loss alerts, frame cap, problems with SiR itself), whether that is only while you are not using SiR, whether to hold back during full-screen games, and whether to play a sound. Critical sensor alerts still come through in a game; updates wait until it closes. Click a notification to open its page.
 - **Update checks repeat every 6 hours** while SiR runs, not only at start-up, when automatic checks are on.
 - **Suite colours.** Settings → General → Appearance has colour pickers for the accent, background, side menu, cards and panels, borders, text and secondary text. They change every page of the suite, Light and Dark keep their own set, and **Reset suite colours** puts the theme's colours back.
@@ -11,10 +11,6 @@
 - **Search boxes:** the placeholder text (such as "Search processes") now sits centred beside the magnifier and the Ctrl K badge in every search box.
 - **Targets:** the LAN and WAN tags have a gap after the target's name and are centred on its line.
 - **Latency:** the target names above the live latency chart no longer repeat each target's latency, which the target cards below already show.
-- Fixed: after changing the colours, the settings search box could lose its border.
-- Fixed: pages no longer let the desktop show through while they fade in.
-- Fixed: turning the frame cap on could crash a DirectX game ("Present() failed") when another overlay had hooked it too. SiR hooked each game in two places, and an overlay sitting on top of both could send a frame round in circles until it failed. SiR now uses one hook, leaves other overlays' hooks alone in DirectX 10, 11 and 12 games, and breaks out if a frame ever comes back round to it.
-- Fixed: a program installed next to an anti-cheat folder (for example under Program Files) was wrongly reported as protected by anti-cheat.
 
 ## 0.2.0 - 2026-12-27
 
