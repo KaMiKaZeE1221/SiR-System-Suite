@@ -37,6 +37,11 @@ pub const API_RTSS: u32 = 0x100;
 /// The limiter is loaded and hooked, but no frame has been presented yet.
 pub const API_HOOKED: u32 = 0x200;
 
+/// `AppEntry::fps_milli` of a program on the never-cap list that already has the
+/// limiter loaded: no cap and no scanline sync. (Limiters from before this value
+/// existed read it as a cap of millions of FPS, which is no cap either.)
+pub const NEVER_CAP: u32 = u32::MAX;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct AppEntry {
@@ -134,7 +139,7 @@ pub unsafe fn read_config(shared: *mut Shared, exe: &[u16; NAME_LEN]) -> Option<
         if seq.load(Ordering::Acquire) != before {
             return None;
         }
-        Some(if enabled == 0 { Config::default() } else { Config { fps_milli: fps, mode, scanline } })
+        Some(if enabled == 0 || fps == NEVER_CAP { Config::default() } else { Config { fps_milli: fps, mode, scanline } })
     }
 }
 

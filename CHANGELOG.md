@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3 - 2026-12-28
+
+- **Add to blacklist.** Every program under **Running now** in Settings → Monitor → Frame cap has a button that puts it on the never-cap list. It is uncapped straight away, without restarting it, and any per-game cap it had is removed. Take its name out of the Blacklist field to cap it again.
+- **Remove buttons** in the per-game cap list no longer share one id, so with several games in the list a click always counts for its own row.
+
 ## 0.2.2 - 2026-12-28
 
 - **Frame cap for games with an anti-cheat.** SiR's limiter still never loads into these games. They are now capped by the graphics driver's own frame limit instead, with the same global and per-game caps, and your own driver setting is put back afterwards. On AMD the driver has one limit for the whole card, lowered while such a game runs, and it works in full screen or a full-screen borderless window. A game that was already open when SiR started needs a restart. On NVIDIA it is set per game and applies from the game's next start. It was tested on a Radeon RX 6800 XT with DirectX 11 and 12 test programs; NVIDIA cards and Vulkan games have not been tried yet. A switch in Settings → Monitor → Frame cap turns this off.

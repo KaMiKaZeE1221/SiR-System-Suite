@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use eframe::egui::{Color32, Ui};
+use eframe::egui::{Align, Color32, Layout, Ui, Vec2};
 
 use crate::{
     NativeMonitorApp,
@@ -24,6 +24,24 @@ struct Ui_ {
 
 fn names(draft: &str) -> Vec<String> {
     draft.split(',').map(|name| name.trim().to_lowercase()).filter(|name| !name.is_empty()).collect()
+}
+
+/// A line under "Running now" with its button. True when the button was clicked.
+fn running_row(ui: &mut Ui, theme: &Theme, pid: u32, text: &str, color: Color32) -> bool {
+    const BUTTON: f32 = 135.0;
+    let mut clicked = false;
+    // Buttons with the same label need their own ids, or a click counts for them all.
+    ui.push_id(("frame-cap-running", pid), |ui| ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let width = (ui.available_width() - BUTTON - 8.0).max(120.0);
+        ui.allocate_ui_with_layout(Vec2::new(width, 39.0), Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_width(width);
+            kit::note_colored(ui, theme, text, color);
+        });
+        clicked = kit::button_auto(ui, theme, "Add to blacklist", ButtonKind::Danger).on_hover_text("Never cap this program").clicked();
+    }));
+    ui.add_space(6.0);
+    clicked
 }
 
 fn gap(ui: &mut Ui) {
@@ -98,7 +116,7 @@ impl NativeMonitorApp {
         let exe_width = (width - 120.0 - 100.0 - 16.0).max(120.0);
         let mut remove = None;
         for (index, app) in cap.apps.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
+            ui.push_id(("frame-cap-app", index), |ui| ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 // Applied when the field loses focus, not on every key.
                 if kit::text_input(ui, theme, &mut app.exe, "game.exe", exe_width).lost_focus() {
@@ -108,7 +126,7 @@ impl NativeMonitorApp {
                 if kit::button_auto(ui, theme, "Remove", ButtonKind::Danger).clicked() {
                     remove = Some(index);
                 }
-            });
+            }));
             ui.add_space(6.0);
         }
         if let Some(index) = remove {
@@ -130,7 +148,7 @@ impl NativeMonitorApp {
 
         // Never cap.
         gap(ui);
-        kit::caption(ui, theme, "Never cap these programs (comma separated)");
+        kit::caption(ui, theme, "Blacklist: never cap these programs (comma separated)");
         let draft = state.exclude_draft.get_or_insert_with(|| cap.exclude.join(", "));
         if kit::text_input(ui, theme, draft, "e.g. launcher.exe, editor.exe", width).lost_focus() {
             cap.exclude = names(draft);
@@ -178,14 +196,13 @@ impl NativeMonitorApp {
         } else if status.running.is_empty() && status.driver.is_empty() {
             kit::note(ui, theme, "No capped game is running. Start one and it shows up here within a few seconds.");
         }
+        let mut blacklist = None;
         for proc in &status.running {
             let cap_text = if proc.cap > 0.0 { format!("capped at {}", trim(proc.cap)) } else if cap.enabled && cap.scanline != 0 { "scanline sync".to_owned() } else { "no cap".to_owned() };
-            kit::note_colored(
-                ui,
-                theme,
-                &format!("{}  ·  {}  ·  {} FPS  ·  {}", proc.name, framecap::api_names(proc.apis), trim(proc.fps), cap_text),
-                green,
-            );
+            let text = format!("{}  ·  {}  ·  {} FPS  ·  {}", proc.name, framecap::api_names(proc.apis), trim(proc.fps), cap_text);
+            if running_row(ui, theme, proc.pid, &text, green) {
+                blacklist = Some(proc.name.clone());
+            }
         }
         for game in &status.driver {
             let (text, color) = match &game.result {
@@ -196,7 +213,14 @@ impl NativeMonitorApp {
                 Err(reason) => (format!("not capped: {reason}"), amber),
             };
             let system = game.system.map_or(String::new(), |system| format!("  ·  {system}"));
-            kit::note_colored(ui, theme, &format!("{}{system}  ·  {text}", game.name), color);
+            if running_row(ui, theme, game.pid, &format!("{}{system}  ·  {text}", game.name), color) {
+                blacklist = Some(game.name.clone());
+            }
+        }
+        if let Some(name) = blacklist {
+            cap.blacklist(&name);
+            state.exclude_draft = None;
+            changed = true;
         }
         for (name, why) in &status.skipped {
             kit::note_colored(ui, theme, &format!("{name}  ·  not capped: {why}"), amber);

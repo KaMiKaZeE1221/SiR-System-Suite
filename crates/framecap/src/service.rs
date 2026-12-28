@@ -55,6 +55,19 @@ pub struct ServiceConfig {
 }
 
 impl ServiceConfig {
+    /// On the user's never-cap list, and not capped by a per-game cap.
+    fn blacklisted(&self, name: &str) -> bool {
+        self.exclude.iter().any(|app| app == name) && !self.apps.iter().any(|(app, milli)| app == name && *milli > 0)
+    }
+
+    /// The per-game caps as the limiters read them. Blacklisted programs are in it
+    /// too, so one that already has the limiter loaded is let go at once.
+    fn limiter_apps(&self) -> Vec<(String, u32)> {
+        let blacklisted = self.exclude.iter().filter(|name| self.blacklisted(name));
+        let caps = self.apps.iter().filter(|(name, _)| !self.blacklisted(name)).cloned();
+        caps.chain(blacklisted.map(|name| (name.clone(), crate::NEVER_CAP))).collect()
+    }
+
     /// The cap for a program, in whole frames per second as drivers take it.
     fn driver_fps(&self, name: &str) -> Option<u32> {
         if !self.enabled || !self.driver_caps {
@@ -116,7 +129,7 @@ fn shared() -> Option<*mut Shared> {
 pub fn update(config: ServiceConfig) {
     if let Some(shared) = shared() {
         unsafe {
-            crate::write_config(shared, config.enabled, config.mode, config.global_milli, config.scanline, &config.apps);
+            crate::write_config(shared, config.enabled, config.mode, config.global_milli, config.scanline, &config.limiter_apps());
         }
     }
     if let Ok(mut slot) = CONFIG.lock() {
@@ -132,6 +145,11 @@ pub fn status() -> ServiceStatus {
     if let Some(shared) = shared() {
         let now = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() };
         status.running = unsafe { crate::read_status(shared, now) };
+        if let Ok(config) = CONFIG.lock()
+            && let Some(config) = config.as_ref()
+        {
+            status.running.retain(|proc| !config.blacklisted(&proc.name.to_lowercase()));
+        }
     }
     status
 }
@@ -558,6 +576,18 @@ mod deploy_tests {
         assert_eq!(config.driver_fps("other.exe"), Some(142));
         config.driver_caps = false;
         assert_eq!(config.driver_fps("a.exe"), None);
+    }
+
+    #[test]
+    fn blacklisted_programs_are_let_go() {
+        let config = ServiceConfig {
+            apps: vec![("a.exe".into(), 60_000), ("off.exe".into(), 0)],
+            exclude: vec!["a.exe".into(), "off.exe".into(), "notepad++.exe".into()],
+            ..Default::default()
+        };
+        // A per-game cap wins over the list.
+        assert_eq!(config.limiter_apps(), [("a.exe".into(), 60_000), ("off.exe".into(), crate::NEVER_CAP), ("notepad++.exe".into(), crate::NEVER_CAP)]);
+        assert!(!config.blacklisted("game.exe"));
     }
 
     #[test]

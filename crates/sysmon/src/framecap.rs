@@ -46,6 +46,15 @@ impl Default for FrameCapSettings {
 }
 
 impl FrameCapSettings {
+    /// Puts a program on the never-cap list. Its per-game cap goes, as that would win.
+    pub fn blacklist(&mut self, exe: &str) {
+        let name = exe.trim().to_lowercase();
+        self.apps.retain(|app| !app.exe.trim().eq_ignore_ascii_case(&name));
+        if !name.is_empty() && !self.exclude.contains(&name) {
+            self.exclude.push(name);
+        }
+    }
+
     pub fn normalize(&mut self) {
         self.fps = clamp_fps(self.fps);
         if !MODES.iter().any(|(key, _)| *key == self.mode) {
