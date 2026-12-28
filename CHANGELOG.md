@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- **Frame cap:** new Settings → Monitor → Frame cap tab. It caps game frame rates through RivaTuner Statistics Server's own limiter, the same methods RTSS offers: a global FPS limit (fractions such as 141.5 allowed), the limiter mode (async, front edge sync, back edge sync or NVIDIA Reflex), scanline sync, and per-game caps. RTSS must be installed and running, and the suite must run as administrator to change RTSS's profiles. Turning the frame cap off clears only the limits SiR set.
+- **Latency:** the target names above the live latency chart no longer repeat each target's latency, which the target cards below already show.
+
 ## 0.2.0 - 2026-12-27
 
 - **New settings layout.** Every settings page (General, Monitor, System and Network) now lists its categories down the left, each with an icon, a title and a short description, and shows the chosen category's settings beside it. This replaces the row of tabs along the top.

@@ -768,6 +768,7 @@ impl NativeMonitorApp {
             "Visible Sensors" => self.section_visible(ui, theme),
             "Sensor Selection" => self.section_selection(ui, theme),
             "Sensor Alerts" => self.section_alerts(ui, theme),
+            "Frame Cap" => self.section_frame_cap(ui, theme),
             "Backup / Restore" => self.section_backup(ui, theme),
             "Profiles" => self.section_profiles(ui, theme),
             "Web Monitor" => self.section_web(ui, theme),

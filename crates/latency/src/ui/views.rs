@@ -255,7 +255,7 @@ impl App {
         rows as f32 * tile_h + (rows - 1) as f32 * 13.0
     }
 
-    fn graph_panel(&mut self, ui: &mut Ui, c: Rect, top: f32, stats: &std::collections::HashMap<String, Stats>) -> f32 {
+    fn graph_panel(&mut self, ui: &mut Ui, c: Rect, top: f32, _stats: &std::collections::HashMap<String, Stats>) -> f32 {
         let ctx = ui.ctx().clone();
         let p = self.kit.pal.clone();
         let inner_l = c.left() + 1.0 + 18.0;
@@ -269,18 +269,11 @@ impl App {
         let mut chips = vec![];
         let (mut x, mut row) = (inner_l, 0usize);
         for host in &self.s.hosts {
-            let st = stats.get(&host.id);
-            let value = if !host.enabled {
-                "paused".to_string()
-            } else {
-                match st {
-                    None => "—".to_string(),
-                    Some(s) if s.sent == 0 => "—".to_string(),
-                    Some(s) if !s.last_ok => "lost".to_string(),
-                    Some(s) => s.last.map(|v| format!("{} ms", fmt::fmt_ms(Some(v)))).unwrap_or_else(|| "—".into()),
-                }
-            };
-            let w = 1.0 + 9.0 + 7.0 + 7.0 + self.kit.width(ui, &host.label, &chip_font) + 7.0 + self.kit.width(ui, &value, &val_font) + 9.0 + 1.0;
+            // The cards below show each target's latency, so the legend only names the
+            // targets (and says when one is paused).
+            let value = if !host.enabled { "paused".to_string() } else { String::new() };
+            let value_w = if value.is_empty() { 0.0 } else { 7.0 + self.kit.width(ui, &value, &val_font) };
+            let w = 1.0 + 9.0 + 7.0 + 7.0 + self.kit.width(ui, &host.label, &chip_font) + value_w + 9.0 + 1.0;
             if x + w > inner_r + 0.5 && x > inner_l {
                 x = inner_l;
                 row += 1;

@@ -74,6 +74,7 @@ pub mod icon {
     pub const BEZIER2: &str = "\u{F18C}";
     pub const CHECK2_CIRCLE: &str = "\u{F270}";
     pub const BOX_ARROW_UP_RIGHT: &str = "\u{F1C5}";
+    pub const PLAY_FILL: &str = "\u{F4F4}";
     pub const SLIDERS2_VERTICAL: &str = "\u{F788}";
     pub const LIFE_PRESERVER: &str = "\u{F467}";
     pub const FILE_EARMARK_ZIP_FILL: &str = "\u{F390}";

@@ -813,6 +813,8 @@ pub struct Settings {
     pub layout: Layout,
     pub fan_control: FanControlSettings,
     pub web_monitor: WebMonitorSettings,
+    /// Frame cap through RTSS (Settings → Monitor → Frame cap).
+    pub frame_cap: crate::framecap::FrameCapSettings,
     pub active_profile: String,
     pub profiles: BTreeMap<String, Layout>,
     /// App-behaviour settings carried by an imported Electron backup; applied on import, never saved here.
@@ -840,6 +842,7 @@ impl Default for Settings {
             layout: Layout::default(),
             fan_control: FanControlSettings::default(),
             web_monitor: WebMonitorSettings::default(),
+            frame_cap: crate::framecap::FrameCapSettings::default(),
             active_profile: String::new(),
             profiles: BTreeMap::new(),
             imported_behavior: None,
@@ -865,6 +868,7 @@ impl Settings {
         }
         self.web_monitor.host = self.web_monitor.host.trim().to_owned();
         self.layout.normalize();
+        self.frame_cap.normalize();
         for profile in self.profiles.values_mut() {
             profile.normalize();
         }
