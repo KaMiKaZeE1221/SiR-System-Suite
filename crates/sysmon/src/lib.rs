@@ -17,7 +17,7 @@ mod models {
 /// Product identity used by the modules shared with the Tauri compatibility build.
 pub(crate) mod branding {
     pub const APP_NAME: &str = "SiR System Suite";
-    pub const BACKEND: &str = "Native Rust (egui/OpenGL, no WebView2)";
+    pub const BACKEND: &str = "Native Rust (egui/Direct3D 11, no WebView2)";
     pub const STARTUP_VALUE_NAME: &str = "SiR System Suite";
     pub const USER_AGENT: &str = "SiR-System-Suite";
     pub const SUPPORT_BUNDLE_PREFIX: &str = "SiR-System-Suite-Support";
@@ -2130,7 +2130,7 @@ fn create_tray(ctx: &egui::Context, sender: Sender<UiEvent>) -> Option<TrayHandl
     Some(TrayHandles { _icon: tray })
 }
 
-/// Whether this run draws with the software renderer (WARP) instead of OpenGL.
+/// Whether this run draws with the software renderer (WARP) instead of Direct3D 11.
 pub(crate) static SOFTWARE_RENDERING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Versions of the bundled components, read once from their files.
@@ -2325,10 +2325,11 @@ fn run(
         .with_app_id("com.sir.systemsuite")
         .with_inner_size([1600.0, 940.0])
         .with_min_inner_size([1280.0, 720.0])
-        // The GL surface is created with an alpha channel only when the root window is
-        // transparent; without it the overlay window shows a dark box behind its text.
-        // The root still paints an opaque background (see `clear_color`).
-        .with_transparent(true)
+        // The software renderer gives its surfaces an alpha channel only when the root
+        // window is transparent; without it the overlay window shows a dark box behind its
+        // text. The root still paints an opaque background (see `clear_color`). Direct3D 11
+        // goes by each window's own setting.
+        .with_transparent(software_rendering)
         .with_visible(!start_hidden);
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);
@@ -2336,13 +2337,14 @@ fn run(
     SOFTWARE_RENDERING.store(software_rendering, std::sync::atomic::Ordering::Relaxed);
     let mut options = eframe::NativeOptions {
         viewport,
-        renderer: eframe::Renderer::Glow,
+        // Direct3D 11 takes far less video memory than OpenGL, and none at all while the
+        // windows are hidden or minimized (vendor/eframe/src/native/d3d11_painter.rs).
+        renderer: eframe::Renderer::D3d11,
         persist_window: true,
         ..Default::default()
     };
     if software_rendering {
-        // Windows has no software OpenGL that egui can use, so software rendering draws
-        // with Direct3D 12 on WARP (Microsoft Basic Render Driver): no GPU memory at all.
+        // Software rendering draws with Direct3D 12 on WARP (Microsoft Basic Render Driver): no GPU memory at all.
         options.renderer = eframe::Renderer::Wgpu;
         if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
             setup.instance_descriptor.backends = wgpu::Backends::DX12;
@@ -2382,7 +2384,7 @@ fn run(
             fallback_bridge.write_system_log(
                 "ERROR",
                 "Main",
-                &format!("Software rendering failed to start ({error}); switching back to OpenGL."),
+                &format!("Software rendering failed to start ({error}); switching back to Direct3D 11."),
             );
             if let Ok(mut behavior) = fallback_bridge.invoke("app-behavior:get", Vec::new())
                 && let Some(object) = behavior.as_object_mut()

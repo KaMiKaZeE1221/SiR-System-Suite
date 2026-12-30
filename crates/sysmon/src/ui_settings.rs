@@ -3285,10 +3285,10 @@ impl NativeMonitorApp {
             {
                 let running_software = crate::SOFTWARE_RENDERING.load(std::sync::atomic::Ordering::Relaxed);
                 match (running_software, disabled) {
-                    (false, false) => "Hardware acceleration status: Enabled (OpenGL).",
+                    (false, false) => "Hardware acceleration status: Enabled (Direct3D 11). No GPU memory is used while the window is minimized or in the tray, except for the overlay when it is on.",
                     (false, true) => "Hardware acceleration status: Software rendering after the next restart.",
                     (true, true) => "Hardware acceleration status: Disabled (software rendering, no GPU memory used).",
-                    (true, false) => "Hardware acceleration status: OpenGL after the next restart.",
+                    (true, false) => "Hardware acceleration status: Direct3D 11 after the next restart.",
                 }
             },
         );

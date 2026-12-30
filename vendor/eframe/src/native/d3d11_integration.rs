@@ -215,7 +215,7 @@ impl<'app> D3d11WinitApp<'app> {
         if let Some(running) = &mut self.running {
             let mut shared = running.shared.borrow_mut();
             shared.viewports.remove(&ViewportId::ROOT);
-            shared.painter.set_window(ViewportId::ROOT, None)?;
+            shared.painter.set_window(ViewportId::ROOT, None, false)?;
         }
         Ok(())
     }
@@ -251,7 +251,11 @@ impl<'app> D3d11WinitApp<'app> {
 
         {
             profiling::scope!("set_window");
-            painter.set_window(ViewportId::ROOT, Some(Arc::clone(&window)))?;
+            painter.set_window(
+                ViewportId::ROOT,
+                Some(Arc::clone(&window)),
+                builder.transparent.unwrap_or(false),
+            )?;
         }
 
         let integration = EpiIntegration::new(
@@ -649,6 +653,7 @@ impl D3d11WinitRunning<'_> {
                 return Ok(EventResult::Wait);
             };
 
+            let transparent = viewport.builder.transparent.unwrap_or(false);
             let Viewport {
                 viewport_ui_cb,
                 window,
@@ -674,7 +679,7 @@ impl D3d11WinitRunning<'_> {
 
             {
                 profiling::scope!("set_window");
-                painter.set_window(viewport_id, Some(Arc::clone(window)))?;
+                painter.set_window(viewport_id, Some(Arc::clone(window)), transparent)?;
             }
 
             let Some(egui_winit) = egui_winit.as_mut() else {
@@ -734,8 +739,7 @@ impl D3d11WinitRunning<'_> {
                 }
             }
 
-            // Free the back buffers of a window hidden in the tray.
-            shared.borrow_mut().painter.release_if_hidden(viewport_id);
+            release_unseen(&integration.egui_ctx, &mut shared.borrow_mut().painter);
 
             sleep_if_invisible_or_minimized(
                 shared
@@ -874,6 +878,8 @@ impl D3d11WinitRunning<'_> {
         viewports.retain(|id, _| active_viewports_ids.contains(id));
         viewport_from_window.retain(|_, id| active_viewports_ids.contains(id));
         painter.gc_viewports(&active_viewports_ids);
+
+        release_unseen(&integration.egui_ctx, painter);
 
         let window = viewport_from_window
             .get(&window_id)
@@ -1110,14 +1116,14 @@ impl Viewport {
 
         let viewport_id = self.ids.this;
 
-        match egui_winit::create_window(egui_ctx, event_loop, &self.builder) {
+        match create_child_window(egui_ctx, event_loop, &self.builder) {
             Ok(window) => {
                 windows_id.insert(window.id(), viewport_id);
 
                 let window = Arc::new(window);
 
                 if let Err(err) =
-                    painter.set_window(viewport_id, Some(Arc::clone(&window)))
+                    painter.set_window(viewport_id, Some(Arc::clone(&window)), self.builder.transparent.unwrap_or(false))
                 {
                     log::error!("on set_window: viewport_id {viewport_id:?} {err}");
                 }
@@ -1140,6 +1146,33 @@ impl Viewport {
                 log::error!("Failed to create window: {err}");
             }
         }
+    }
+}
+
+/// Like [`egui_winit::create_window`], but a transparent window gets no bitmap of its
+/// own from Windows: that one is opaque, and would show behind the frames.
+fn create_child_window(
+    egui_ctx: &egui::Context,
+    event_loop: &ActiveEventLoop,
+    builder: &ViewportBuilder,
+) -> Result<Window, winit::error::OsError> {
+    use winit::platform::windows::WindowAttributesExtWindows as _;
+
+    let attributes = egui_winit::apply_monitor_to_window_attributes(
+        egui_winit::create_winit_window_attributes(egui_ctx, builder.clone()),
+        builder,
+        event_loop,
+    )
+    .with_no_redirection_bitmap(builder.transparent.unwrap_or(false));
+    let window = event_loop.create_window(attributes)?;
+    egui_winit::apply_viewport_builder_to_window(egui_ctx, &window, builder);
+    Ok(window)
+}
+
+/// Frees the video memory of hidden and minimized windows, now or a moment later.
+fn release_unseen(egui_ctx: &egui::Context, painter: &mut super::d3d11_painter::Painter) {
+    if let Some(delay) = painter.release_unseen() {
+        egui_ctx.request_repaint_after_for(delay, ViewportId::ROOT);
     }
 }
 
@@ -1280,7 +1313,7 @@ fn render_immediate_viewport(
 
     {
         profiling::scope!("set_window");
-        if let Err(err) = painter.set_window(ids.this, Some(Arc::clone(window)))
+        if let Err(err) = painter.set_window(ids.this, Some(Arc::clone(window)), viewport.builder.transparent.unwrap_or(false))
         {
             log::error!(
                 "when rendering viewport_id={:?}, set_window Error {err}",
@@ -1447,7 +1480,7 @@ fn initialize_or_update_viewport<'a>(
                 );
                 viewport.window = None;
                 viewport.egui_winit = None;
-                if let Err(err) = painter.set_window(viewport.ids.this, None) {
+                if let Err(err) = painter.set_window(viewport.ids.this, None, false) {
                     log::error!(
                         "when rendering viewport_id={:?}, set_window Error {err}",
                         viewport.ids.this

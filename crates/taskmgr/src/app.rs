@@ -1015,19 +1015,9 @@ impl PulseApp {
             if process.is_app {
                 continue;
             }
-            let mut parent_pid = process.parent_pid;
-            let mut visited = HashSet::from([process.pid]);
-            let mut depth = 0;
-            while parent_pid > 0 && depth < 12 && !visited.contains(&parent_pid) {
-                visited.insert(parent_pid);
-                let Some(parent) = by_pid.get(&parent_pid) else { break };
-                if parent.is_app {
-                    children_by_app.entry(parent_pid).or_default().push(process.clone());
-                    grouped_children.insert(process.pid);
-                    break;
-                }
-                parent_pid = parent.parent_pid;
-                depth += 1;
+            if let Some(app) = owning_app(process, &by_pid) {
+                children_by_app.entry(app).or_default().push(process.clone());
+                grouped_children.insert(process.pid);
             }
         }
         let sort = self.settings.sort(Table::Processes).clone();
@@ -2686,6 +2676,29 @@ impl eframe::App for PulseApp {
     }
 }
 
+/// The app a windowless process belongs to: the nearest process above it with a window.
+fn owning_app(process: &Process, by_pid: &HashMap<u32, &Process>) -> Option<u32> {
+    let mut parent_pid = process.parent_pid;
+    let mut visited = HashSet::from([process.pid]);
+    while parent_pid > 0 && visited.len() <= 12 && visited.insert(parent_pid) {
+        let parent = by_pid.get(&parent_pid)?;
+        if is_launcher(&parent.name) {
+            return None;
+        }
+        if parent.is_app {
+            return Some(parent_pid);
+        }
+        parent_pid = parent.parent_pid;
+    }
+    None
+}
+
+/// Explorer starts nearly every program, but they are not part of it: like in Windows
+/// Task Manager, a program without a window is a background process of its own.
+fn is_launcher(name: &str) -> bool {
+    name.eq_ignore_ascii_case("explorer") || name.eq_ignore_ascii_case("explorer.exe")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2701,6 +2714,24 @@ mod tests {
         assert_eq!(list.iter().map(|p| p.pid).collect::<Vec<_>>(), vec![3, 1, 2]);
         PulseApp::sort_processes(&mut list, &Sort::new("name", 1));
         assert_eq!(list.iter().map(|p| p.pid).collect::<Vec<_>>(), vec![2, 1, 3]);
+    }
+
+    #[test]
+    fn programs_do_not_belong_to_the_explorer_that_started_them() {
+        let child = |pid, parent_pid, name: &str, is_app| Process { parent_pid, is_app, ..process(pid, name, 0.0) };
+        let list = [
+            child(1, 0, "explorer", true),
+            child(2, 1, "sir-rgb-commander", false), // hidden in the tray
+            child(3, 1, "browser", true),
+            child(4, 3, "browser", false),
+            child(5, 4, "browser", false),
+            child(6, 7, "loop", false),
+            child(7, 6, "loop", false),
+        ];
+        let by_pid = list.iter().map(|process| (process.pid, process)).collect();
+        let owners: Vec<_> = list.iter().map(|process| owning_app(process, &by_pid)).collect();
+        assert_eq!(owners[1], None);
+        assert_eq!(owners[3..], [Some(3), Some(3), None, None]);
     }
 
     #[test]

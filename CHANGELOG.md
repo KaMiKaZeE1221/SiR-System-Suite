@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.4 - 2026-12-30
+
+- **No video memory while hidden.** One second after the suite is minimized, minimized to the tray or closed to the tray it lets go of the graphics card completely, and its VRAM drops to 0. Everything comes back when you open it. Monitoring, alerts, the frame cap and notifications keep running. If the on-screen overlay is on, only the small amount it needs stays in use (about 11 MB on a Radeon RX 6800 XT).
+- **Less video memory while open.** The suite now draws with Direct3D 11 instead of OpenGL. On the same card, in a maximized 2560 x 1440 window, that takes about 40 MB; 0.2.3 took 136 MB.
+- **Programs are no longer listed under Explorer.** In Processes, a program that was minimized to the tray appeared inside Explorer, because Explorer had started it. It is now listed under Background processes, like in Windows Task Manager. This affected any tray program, such as SiR RGB Commander and ShareX.
+
 ## 0.2.3 - 2026-12-28
 
 - **Add to blacklist.** Every program under **Running now** in Settings → Monitor → Frame cap has a button that puts it on the never-cap list. It is uncapped straight away, without restarting it, and any per-game cap it had is removed. Take its name out of the Blacklist field to cap it again.

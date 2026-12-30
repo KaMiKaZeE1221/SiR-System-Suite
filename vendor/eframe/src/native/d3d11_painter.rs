@@ -9,7 +9,11 @@
 #![allow(unsafe_code)]
 #![allow(clippy::undocumented_unsafe_blocks)]
 
-use std::{collections::HashMap, sync::Arc, time::Instant};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use core::mem::offset_of;
 use egui::{ViewportId, ViewportIdSet, epaint::Primitive};
@@ -25,6 +29,9 @@ use windows::{
                 D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, Fxc::D3DCompile, ID3DBlob,
             },
             Direct3D11::*,
+            DirectComposition::{
+                DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
+            },
             Dxgi::{Common::*, *},
         },
     },
@@ -124,27 +131,73 @@ struct Texture {
     mipmaps: bool,
 }
 
+/// A texture kept in ordinary memory while there is no graphics device.
+struct ParkedTexture {
+    /// RGBA, 4 bytes per pixel, rows without padding.
+    pixels: Vec<u8>,
+    size: [usize; 2],
+    options: egui::TextureOptions,
+}
+
+/// The back buffers of a window.
+struct Chain {
+    swap_chain: IDXGISwapChain1,
+    target: Option<ID3D11RenderTargetView>,
+    /// Shows the swap chain in a transparent window; it goes when this is dropped.
+    _composition: Option<(IDCompositionTarget, IDCompositionVisual)>,
+}
+
 struct Surface {
     window: Arc<Window>,
-    /// None while the window is hidden in the tray.
-    swap_chain: Option<IDXGISwapChain1>,
-    target: Option<ID3D11RenderTargetView>,
+    /// Blended with what is behind the window.
+    transparent: bool,
+    /// None while the window is hidden or minimized.
+    chain: Option<Chain>,
     size: [u32; 2],
     /// A frame was presented since the swap chain was made.
     presented: bool,
+    /// Since when nobody can see the window.
+    unseen_since: Option<Instant>,
 }
+
+impl Surface {
+    /// Hidden (in the tray) or minimized. Not before the first frame: eframe keeps
+    /// a new window hidden until that one is painted.
+    fn unseen(&self) -> bool {
+        self.presented && super::winit_integration::is_invisible_or_minimized(&self.window)
+    }
+}
+
+/// How long a window stays unseen before its video memory is freed. Long enough for
+/// the minimize animation, and for a window that comes straight back.
+const RELEASE_AFTER: Duration = Duration::from_millis(1000);
 
 struct GrowBuffer {
     buffer: Option<ID3D11Buffer>,
     capacity: usize,
 }
 
+/// Draws egui with Direct3D 11.
+///
+/// While none of its windows can be seen there is no graphics device at all, so the
+/// app holds no video memory: the textures wait in ordinary memory (`parked`) and
+/// everything is made again when a window is painted.
 pub struct Painter {
+    gpu: Option<Gpu>,
+    parked: HashMap<egui::TextureId, ParkedTexture>,
+    surfaces: HashMap<ViewportId, Surface>,
+    max_texture_side: usize,
+    dithering: bool,
+}
+
+/// The graphics device and everything made with it.
+struct Gpu {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     factory: IDXGIFactory2,
+    /// Made for the first transparent window.
+    composition: Option<IDCompositionDevice>,
     max_texture_side: usize,
-    dithering: bool,
 
     vertex_shader: ID3D11VertexShader,
     pixel_shader: ID3D11PixelShader,
@@ -158,7 +211,6 @@ pub struct Painter {
     indices: GrowBuffer,
 
     textures: HashMap<egui::TextureId, Texture>,
-    surfaces: HashMap<ViewportId, Surface>,
 }
 
 fn create_device() -> Result<(ID3D11Device, ID3D11DeviceContext, D3D_FEATURE_LEVEL), PainterError> {
@@ -250,8 +302,8 @@ fn window_size(window: &Window) -> [u32; 2] {
     [size.width, size.height]
 }
 
-impl Painter {
-    pub fn new(dithering: bool) -> Result<Self, PainterError> {
+impl Gpu {
+    fn new() -> Result<Self, PainterError> {
         let (device, context, level) = create_device()?;
         let max_texture_side = if level.0 >= D3D_FEATURE_LEVEL_11_0.0 { 16384 } else { 8192 };
 
@@ -362,8 +414,8 @@ impl Painter {
             device,
             context,
             factory,
+            composition: None,
             max_texture_side,
-            dithering,
             vertex_shader,
             pixel_shader,
             input_layout,
@@ -374,44 +426,10 @@ impl Painter {
             vertices: GrowBuffer { buffer: None, capacity: 0 },
             indices: GrowBuffer { buffer: None, capacity: 0 },
             textures: HashMap::new(),
-            surfaces: HashMap::new(),
         })
     }
 
-    pub fn max_texture_side(&self) -> Option<usize> {
-        Some(self.max_texture_side)
-    }
-
-    /// Attach a window to a viewport (or detach it with `None`).
-    pub fn set_window(
-        &mut self,
-        viewport_id: ViewportId,
-        window: Option<Arc<Window>>,
-    ) -> Result<(), PainterError> {
-        let Some(window) = window else {
-            self.surfaces.remove(&viewport_id);
-            return Ok(());
-        };
-        if let Some(surface) = self.surfaces.get(&viewport_id)
-            && surface.window.id() == window.id()
-        {
-            return Ok(());
-        }
-        let (swap_chain, size) = self.create_swap_chain(&window)?;
-        self.surfaces.insert(
-            viewport_id,
-            Surface {
-                window,
-                swap_chain: Some(swap_chain),
-                target: None,
-                size,
-                presented: false,
-            },
-        );
-        Ok(())
-    }
-
-    fn create_swap_chain(&self, window: &Window) -> Result<(IDXGISwapChain1, [u32; 2]), PainterError> {
+    fn create_chain(&mut self, window: &Window, transparent: bool) -> Result<(Chain, [u32; 2]), PainterError> {
         let hwnd = hwnd_of(window)?;
         let [width, height] = window_size(window);
         let size = [width.max(1), height.max(1)];
@@ -428,6 +446,32 @@ impl Painter {
             AlphaMode: DXGI_ALPHA_MODE_IGNORE,
             Flags: 0,
         };
+        if transparent {
+            // A swap chain made for a window ignores alpha; one shown through
+            // DirectComposition is blended with what is behind the window.
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Scaling: DXGI_SCALING_STRETCH, // the only one allowed here
+                AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+                ..desc
+            };
+            let composition = match &self.composition {
+                Some(composition) => composition.clone(),
+                None => {
+                    let dxgi_device: IDXGIDevice1 = self.device.cast()?;
+                    let made: IDCompositionDevice = unsafe { DCompositionCreateDevice(&dxgi_device)? };
+                    self.composition.insert(made).clone()
+                }
+            };
+            return unsafe {
+                let swap_chain = self.factory.CreateSwapChainForComposition(&self.device, &desc, None)?;
+                let target = composition.CreateTargetForHwnd(hwnd, true)?;
+                let visual = composition.CreateVisual()?;
+                visual.SetContent(&swap_chain)?;
+                target.SetRoot(&visual)?;
+                composition.Commit()?;
+                Ok((Chain { swap_chain, target: None, _composition: Some((target, visual)) }, size))
+            };
+        }
         let swap_chain = unsafe {
             self.factory
                 .CreateSwapChainForHwnd(&self.device, hwnd, &desc, None, None)
@@ -441,162 +485,82 @@ impl Painter {
             // We don't do exclusive fullscreen: leave Alt+Enter to the app.
             self.factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER).ok();
         }
-        Ok((swap_chain, size))
+        Ok((Chain { swap_chain, target: None, _composition: None }, size))
     }
 
-    /// Releases the swap chain (the window's back buffers) of a viewport whose window
-    /// is hidden, e.g. in the tray. It is created again when the window is painted
-    /// while visible. Minimized windows keep theirs, for the taskbar preview.
-    pub fn release_if_hidden(&mut self, viewport_id: ViewportId) {
-        let Some(surface) = self.surfaces.get_mut(&viewport_id) else {
-            return;
-        };
-        if surface.swap_chain.is_none() || surface.window.is_visible() != Some(false) {
-            return;
-        }
-        surface.target = None;
-        surface.swap_chain = None;
+    /// D3D11 destroys objects lazily: flush so that a dropped swap chain really goes
+    /// (and a new one can be made for the same window later).
+    fn flush(&self) {
         unsafe {
-            // D3D11 destroys objects lazily: flush so the swap chain really goes
-            // (and a new one can be made for the same window later).
-            self.context.ClearState();
-            self.context.Flush();
-        }
-    }
-
-    #[expect(clippy::unused_self)]
-    pub fn on_window_resize_state_change(&mut self, _viewport_id: ViewportId, _resizing: bool) {}
-
-    pub fn on_window_resized(
-        &mut self,
-        viewport_id: ViewportId,
-        width: core::num::NonZeroU32,
-        height: core::num::NonZeroU32,
-    ) {
-        if let Some(surface) = self.surfaces.get_mut(&viewport_id) {
-            Self::resize_surface(surface, [width.get(), height.get()]);
-        }
-    }
-
-    fn resize_surface(surface: &mut Surface, size: [u32; 2]) {
-        if surface.size == size {
-            return;
-        }
-        let Some(swap_chain) = &surface.swap_chain else {
-            return; // made at the right size when it is created again
-        };
-        surface.target = None;
-        let result = unsafe {
-            swap_chain.ResizeBuffers(
-                0,
-                size[0],
-                size[1],
-                DXGI_FORMAT_UNKNOWN,
-                DXGI_SWAP_CHAIN_FLAG(0),
-            )
-        };
-        match result {
-            Ok(()) => surface.size = size,
-            Err(err) => log::warn!("ResizeBuffers failed: {err}"),
-        }
-    }
-
-    pub fn gc_viewports(&mut self, active_viewports: &ViewportIdSet) {
-        self.surfaces.retain(|id, _| active_viewports.contains(id));
-    }
-
-    pub fn destroy(&mut self) {
-        self.surfaces.clear();
-        self.textures.clear();
-        unsafe {
-            self.context.ClearState();
-            self.context.Flush();
-        }
-    }
-
-    /// Paints a frame and presents it. Returns the seconds spent waiting for vsync.
-    #[expect(clippy::too_many_arguments)]
-    pub fn paint_and_update_textures(
-        &mut self,
-        viewport_id: ViewportId,
-        pixels_per_point: f32,
-        clear_color: [f32; 4],
-        clipped_primitives: &[egui::ClippedPrimitive],
-        textures_delta: &mut egui::TexturesDelta,
-        _capture: Vec<egui::ScreenshotCallback>,
-        _window: &Window,
-    ) -> f32 {
-        #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
-        for (id, image_deltas) in textures_delta.set.drain() {
-            for image_delta in image_deltas {
-                if let Err(err) = self.set_texture(id, &image_delta) {
-                    log::error!("Failed to upload texture {id:?}: {err}");
-                }
+            if let Some(composition) = &self.composition {
+                composition.Commit().ok();
             }
+            self.context.ClearState();
+            self.context.Flush();
         }
+    }
 
-        let mut vsync_secs = 0.0;
-        if let Err(err) = self.paint(viewport_id, pixels_per_point, clear_color, clipped_primitives, &mut vsync_secs) {
-            log::error!("Failed to paint: {err}");
+    /// Copies a texture back from video memory.
+    fn read_texture(&self, texture: &Texture) -> Result<ParkedTexture, PainterError> {
+        let [w, h] = texture.size;
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w as u32,
+            Height: h as u32,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            MiscFlags: 0,
+        };
+        let mut pixels = Vec::with_capacity(w * h * 4);
+        unsafe {
+            let mut staging = None;
+            self.device.CreateTexture2D(&desc, None, Some(&mut staging))?;
+            let staging = staging.ok_or_else(|| PainterError("no staging texture".to_owned()))?;
+            self.context.CopySubresourceRegion(&staging, 0, 0, 0, 0, &texture.texture, 0, None);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+            for row in 0..h {
+                let start = mapped.pData.cast::<u8>().add(row * mapped.RowPitch as usize);
+                pixels.extend_from_slice(core::slice::from_raw_parts(start, w * 4));
+            }
+            self.context.Unmap(&staging, 0);
         }
-
-        #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
-        for id in textures_delta.free.drain() {
-            self.textures.remove(&id);
-        }
-
-        vsync_secs
+        Ok(ParkedTexture { pixels, size: texture.size, options: texture.options })
     }
 
     fn paint(
         &mut self,
-        viewport_id: ViewportId,
+        surface: &mut Surface,
         pixels_per_point: f32,
         clear_color: [f32; 4],
         clipped_primitives: &[egui::ClippedPrimitive],
+        dithering: bool,
         vsync_secs: &mut f32,
     ) -> Result<(), PainterError> {
-        let Some(surface) = self.surfaces.get(&viewport_id) else {
-            return Ok(());
-        };
-        // A window hidden in the tray needs no back buffers: free them, and skip
-        // drawing frames nobody can see. (Not before the first frame: eframe keeps
-        // a new window hidden until that one is painted.)
-        if surface.window.is_visible() == Some(false) && surface.presented {
-            self.release_if_hidden(viewport_id);
-            return Ok(());
-        }
         let size = window_size(&surface.window);
-        if size[0] == 0 || size[1] == 0 {
-            return Ok(()); // minimized
-        }
-        if surface.swap_chain.is_none() {
-            let (swap_chain, new_size) = self.create_swap_chain(&surface.window)?;
-            let Some(surface) = self.surfaces.get_mut(&viewport_id) else {
-                return Ok(());
-            };
-            surface.swap_chain = Some(swap_chain);
+        if surface.chain.is_none() {
+            let (chain, new_size) = self.create_chain(&surface.window, surface.transparent)?;
+            surface.chain = Some(chain);
             surface.size = new_size;
-            surface.target = None;
-            surface.presented = false;
         }
-        let Some(surface) = self.surfaces.get_mut(&viewport_id) else {
-            return Ok(());
-        };
-        Self::resize_surface(surface, size);
+        resize_surface(surface, size);
         let [width_px, height_px] = surface.size;
-        let Some(swap_chain) = surface.swap_chain.clone() else {
+        let Some(chain) = &mut surface.chain else {
             return Ok(());
         };
-
-        if surface.target.is_none() {
-            let back_buffer: ID3D11Texture2D = unsafe { swap_chain.GetBuffer(0)? };
+        if chain.target.is_none() {
+            let back_buffer: ID3D11Texture2D = unsafe { chain.swap_chain.GetBuffer(0)? };
             let mut target = None;
             unsafe { self.device.CreateRenderTargetView(&back_buffer, None, Some(&mut target))? };
-            surface.target = target;
+            chain.target = target;
         }
+        let swap_chain = chain.swap_chain.clone();
+        let target = chain.target.clone();
         surface.presented = true;
-        let target = surface.target.clone();
 
         // Upload all meshes into one vertex and one index buffer.
         let mut vertex_count = 0;
@@ -649,7 +613,7 @@ impl Painter {
 
                 let constants = Constants {
                     screen_size: [width_px as f32 / pixels_per_point, height_px as f32 / pixels_per_point],
-                    dither: if self.dithering { 1.0 } else { 0.0 },
+                    dither: if dithering { 1.0 } else { 0.0 },
                     height_px: height_px as f32,
                 };
                 let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -814,7 +778,6 @@ impl Painter {
             return Ok(());
         }
         let data: &[u8] = bytemuck::cast_slice(image.pixels());
-        let mipmaps = delta.options.mipmap_mode.is_some();
 
         if let Some([x, y]) = delta.pos {
             let Some(texture) = self.textures.get_mut(&id) else {
@@ -847,7 +810,17 @@ impl Painter {
             }
             return Ok(());
         }
+        self.create_texture(id, [w, h], data, delta.options)
+    }
 
+    fn create_texture(
+        &mut self,
+        id: egui::TextureId,
+        [w, h]: [usize; 2],
+        data: &[u8],
+        options: egui::TextureOptions,
+    ) -> Result<(), PainterError> {
+        let mipmaps = options.mipmap_mode.is_some();
         if w > self.max_texture_side || h > self.max_texture_side {
             return Err(PainterError(format!(
                 "texture {w}x{h} is larger than the maximum side {}",
@@ -899,12 +872,272 @@ impl Painter {
                 texture,
                 view,
                 size: [w, h],
-                options: delta.options,
+                options,
                 mipmaps,
             },
         );
         Ok(())
     }
+}
+
+impl Painter {
+    pub fn new(dithering: bool) -> Result<Self, PainterError> {
+        let gpu = Gpu::new()?;
+        Ok(Self {
+            max_texture_side: gpu.max_texture_side,
+            gpu: Some(gpu),
+            parked: HashMap::new(),
+            surfaces: HashMap::new(),
+            dithering,
+        })
+    }
+
+    pub fn max_texture_side(&self) -> Option<usize> {
+        Some(self.max_texture_side)
+    }
+
+    /// Attach a window to a viewport (or detach it with `None`). A `transparent`
+    /// window is blended with what is behind it.
+    pub fn set_window(
+        &mut self,
+        viewport_id: ViewportId,
+        window: Option<Arc<Window>>,
+        transparent: bool,
+    ) -> Result<(), PainterError> {
+        let Some(window) = window else {
+            self.surfaces.remove(&viewport_id);
+            return Ok(());
+        };
+        if let Some(surface) = self.surfaces.get(&viewport_id)
+            && surface.window.id() == window.id()
+        {
+            return Ok(());
+        }
+        // The swap chain is made with the first frame.
+        hwnd_of(&window)?;
+        self.surfaces.insert(
+            viewport_id,
+            Surface {
+                size: window_size(&window),
+                window,
+                transparent,
+                chain: None,
+                presented: false,
+                unseen_since: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// Frees the video memory of windows that are hidden (in the tray) or minimized,
+    /// and the whole graphics device once no window can be seen. Everything is made
+    /// again when a window is painted. Returns when to call this again, if some
+    /// window has not been out of sight for long enough yet.
+    pub fn release_unseen(&mut self) -> Option<Duration> {
+        let mut again: Option<Duration> = None;
+        let mut released = false;
+        for surface in self.surfaces.values_mut() {
+            if !surface.unseen() {
+                surface.unseen_since = None;
+                continue;
+            }
+            if surface.chain.is_none() {
+                continue;
+            }
+            let unseen_for = surface.unseen_since.get_or_insert_with(Instant::now).elapsed();
+            if unseen_for >= RELEASE_AFTER {
+                surface.chain = None;
+                released = true;
+            } else {
+                let left = RELEASE_AFTER - unseen_for;
+                again = Some(again.map_or(left, |time| time.min(left)));
+            }
+        }
+        if released && let Some(gpu) = &self.gpu {
+            gpu.flush();
+        }
+        if !self.surfaces.is_empty() && self.surfaces.values().all(|surface| surface.chain.is_none() && surface.unseen()) {
+            self.park();
+        }
+        again
+    }
+
+    /// Lets go of the graphics device, with the textures moved to ordinary memory.
+    fn park(&mut self) {
+        let Some(gpu) = &self.gpu else {
+            return;
+        };
+        let mut parked = HashMap::new();
+        #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
+        for (id, texture) in &gpu.textures {
+            match gpu.read_texture(texture) {
+                Ok(texture) => {
+                    parked.insert(*id, texture);
+                }
+                Err(err) => {
+                    // egui sends a texture only once: rather keep the device than lose one.
+                    log::warn!("Keeping the graphics device, texture {id:?} could not be read: {err}");
+                    return;
+                }
+            }
+        }
+        gpu.flush();
+        self.parked = parked;
+        self.gpu = None;
+    }
+
+    /// The graphics device, made again if it was let go.
+    fn gpu(&mut self) -> Result<&mut Gpu, PainterError> {
+        if self.gpu.is_none() {
+            let mut gpu = Gpu::new()?;
+            #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
+            for (id, texture) in &self.parked {
+                gpu.create_texture(*id, texture.size, &texture.pixels, texture.options)?;
+            }
+            self.parked = HashMap::new();
+            self.gpu = Some(gpu);
+        }
+        self.gpu.as_mut().ok_or_else(|| PainterError("no device".to_owned()))
+    }
+
+    #[expect(clippy::unused_self)]
+    pub fn on_window_resize_state_change(&mut self, _viewport_id: ViewportId, _resizing: bool) {}
+
+    pub fn on_window_resized(
+        &mut self,
+        viewport_id: ViewportId,
+        width: core::num::NonZeroU32,
+        height: core::num::NonZeroU32,
+    ) {
+        if let Some(surface) = self.surfaces.get_mut(&viewport_id) {
+            resize_surface(surface, [width.get(), height.get()]);
+        }
+    }
+
+    pub fn gc_viewports(&mut self, active_viewports: &ViewportIdSet) {
+        self.surfaces.retain(|id, _| active_viewports.contains(id));
+    }
+
+    pub fn destroy(&mut self) {
+        self.surfaces.clear();
+        self.parked.clear();
+        if let Some(gpu) = self.gpu.take() {
+            gpu.flush();
+        }
+    }
+
+    /// Paints a frame and presents it. Returns the seconds spent waiting for vsync.
+    #[expect(clippy::too_many_arguments)]
+    pub fn paint_and_update_textures(
+        &mut self,
+        viewport_id: ViewportId,
+        pixels_per_point: f32,
+        clear_color: [f32; 4],
+        clipped_primitives: &[egui::ClippedPrimitive],
+        textures_delta: &mut egui::TexturesDelta,
+        _capture: Vec<egui::ScreenshotCallback>,
+        _window: &Window,
+    ) -> f32 {
+        #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
+        for (id, image_deltas) in textures_delta.set.drain() {
+            for image_delta in image_deltas {
+                let result = match &mut self.gpu {
+                    Some(gpu) => gpu.set_texture(id, &image_delta),
+                    None => park_texture(&mut self.parked, id, &image_delta),
+                };
+                if let Err(err) = result {
+                    log::error!("Failed to upload texture {id:?}: {err}");
+                }
+            }
+        }
+
+        let mut vsync_secs = 0.0;
+        if let Err(err) = self.paint(viewport_id, pixels_per_point, clear_color, clipped_primitives, &mut vsync_secs) {
+            log::error!("Failed to paint: {err}");
+        }
+
+        #[expect(clippy::iter_over_hash_type)] // Order doesn't matter here
+        for id in textures_delta.free.drain() {
+            self.parked.remove(&id);
+            if let Some(gpu) = &mut self.gpu {
+                gpu.textures.remove(&id);
+            }
+        }
+
+        vsync_secs
+    }
+
+    fn paint(
+        &mut self,
+        viewport_id: ViewportId,
+        pixels_per_point: f32,
+        clear_color: [f32; 4],
+        clipped_primitives: &[egui::ClippedPrimitive],
+        vsync_secs: &mut f32,
+    ) -> Result<(), PainterError> {
+        // Skip drawing frames nobody can see.
+        let Some(surface) = self.surfaces.get(&viewport_id) else {
+            return Ok(());
+        };
+        if surface.unseen() || window_size(&surface.window).contains(&0) {
+            return Ok(());
+        }
+        self.gpu()?;
+        let dithering = self.dithering;
+        let (Some(gpu), Some(surface)) = (&mut self.gpu, self.surfaces.get_mut(&viewport_id)) else {
+            return Ok(());
+        };
+        surface.unseen_since = None;
+        gpu.paint(surface, pixels_per_point, clear_color, clipped_primitives, dithering, vsync_secs)
+    }
+}
+
+fn resize_surface(surface: &mut Surface, size: [u32; 2]) {
+    if surface.size == size {
+        return;
+    }
+    let Some(chain) = &mut surface.chain else {
+        return; // made at the right size when it is created again
+    };
+    chain.target = None;
+    let result = unsafe {
+        chain.swap_chain.ResizeBuffers(0, size[0], size[1], DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG(0))
+    };
+    match result {
+        Ok(()) => surface.size = size,
+        Err(err) => log::warn!("ResizeBuffers failed: {err}"),
+    }
+}
+
+/// `Gpu::set_texture` for while there is no graphics device.
+fn park_texture(
+    parked: &mut HashMap<egui::TextureId, ParkedTexture>,
+    id: egui::TextureId,
+    delta: &egui::epaint::ImageDelta,
+) -> Result<(), PainterError> {
+    let egui::ImageData::Color(image) = &delta.image;
+    let [w, h] = image.resolution();
+    if w == 0 || h == 0 {
+        return Ok(());
+    }
+    let data: &[u8] = bytemuck::cast_slice(image.pixels());
+    let Some([x, y]) = delta.pos else {
+        parked.insert(id, ParkedTexture { pixels: data.to_vec(), size: [w, h], options: delta.options });
+        return Ok(());
+    };
+    let Some(texture) = parked.get_mut(&id) else {
+        return Err(PainterError(format!("partial update of unknown texture {id:?}")));
+    };
+    let [width, height] = texture.size;
+    if x + w > width || y + h > height {
+        return Err(PainterError("partial update out of bounds".to_owned()));
+    }
+    texture.options = delta.options;
+    for (row, line) in data.chunks_exact(w * 4).enumerate() {
+        let start = ((y + row) * width + x) * 4;
+        texture.pixels[start..start + w * 4].copy_from_slice(line);
+    }
+    Ok(())
 }
 
 /// The clip rectangle in whole pixels, like `egui_glow`'s `set_clip_rect`,
@@ -915,4 +1148,42 @@ fn clip_to_pixels(clip_rect: egui::Rect, pixels_per_point: f32, [width_px, heigh
     let max_x = ((pixels_per_point * clip_rect.max.x).round() as i32).clamp(min_x, width_px as i32);
     let max_y = ((pixels_per_point * clip_rect.max.y).round() as i32).clamp(min_y, height_px as i32);
     (max_x > min_x && max_y > min_y).then_some(RECT { left: min_x, top: min_y, right: max_x, bottom: max_y })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn delta(size: [usize; 2], color: egui::Color32, pos: Option<[usize; 2]>) -> egui::epaint::ImageDelta {
+        let image = egui::ColorImage::filled(size, color);
+        match pos {
+            Some(pos) => egui::epaint::ImageDelta::partial(pos, image, egui::TextureOptions::LINEAR),
+            None => egui::epaint::ImageDelta::full(image, egui::TextureOptions::LINEAR),
+        }
+    }
+
+    #[test]
+    fn textures_survive_without_a_device() -> Result<(), PainterError> {
+        let id = egui::TextureId::Managed(1);
+        let (red, blue) = (egui::Color32::RED, egui::Color32::BLUE);
+        let mut painter = Painter::new(true)?;
+        if let Some(gpu) = &mut painter.gpu {
+            // An odd width, so that rows in video memory are padded.
+            gpu.set_texture(id, &delta([7, 5], red, None))?;
+            gpu.set_texture(id, &delta([2, 1], blue, Some([3, 2])))?;
+        }
+        painter.park();
+        assert!(painter.gpu.is_none());
+        park_texture(&mut painter.parked, id, &delta([1, 2], blue, Some([6, 3])))?;
+        painter.gpu()?;
+        assert!(painter.parked.is_empty());
+        painter.park();
+        for (i, pixel) in painter.parked[&id].pixels.chunks_exact(4).enumerate() {
+            let (x, y) = (i % 7, i / 7);
+            let want = if (y == 2 && (3..5).contains(&x)) || (x == 6 && y >= 3) { blue } else { red };
+            assert_eq!(pixel, want.to_array(), "{x} {y}");
+        }
+        assert!(park_texture(&mut painter.parked, id, &delta([2, 2], red, Some([6, 0]))).is_err());
+        Ok(())
+    }
 }
