@@ -656,7 +656,11 @@ impl Kit {
             .margin(egui::Margin::ZERO)
             .hint_text(egui::RichText::new(placeholder).font(fnt).color(p.dim.c32()))
             .desired_width(inner.width());
-        ui.put(inner, edit)
+        // The suite's minimum control height would otherwise stretch the editor
+        // downwards and push the text below the field's middle line.
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Min)));
+        child.spacing_mut().interact_size.y = row;
+        child.add(edit)
     }
 
     /* ------------------------------- chips ------------------------------ */

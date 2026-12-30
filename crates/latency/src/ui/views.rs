@@ -789,13 +789,7 @@ impl App {
             }
             rui.painter().circle_filled(dot, 3.5, hc.c32());
             let nf = f(Face::Text, W::S600, 12.5);
-            let nr = self.kit.text_clip(&rui, Pos2::new(xs[0] + 16.0, cy), Align2::LEFT_CENTER, &host.label, &nf, p.text, widths[0] - 16.0);
-            let catf = fl(Face::Text, W::B700, 9.0, 0.05);
-            let base = nr.top() + self.kit.ascent(ui, &nf);
-            if nr.right() < xs[0] + widths[0] + 30.0 {
-                let _ = base;
-                self.kit.text(&rui, Pos2::new(nr.right() + 7.0, cy), Align2::LEFT_CENTER, if host.category == "wan" { "WAN" } else { "LAN" }, &catf, p.dim);
-            }
+            self.kit.text_clip(&rui, Pos2::new(xs[0] + 16.0, cy), Align2::LEFT_CENTER, &host.label, &nf, p.text, widths[0] - 16.0);
             let addr = format!("{}{}", host.address, if host.mode == "tcp" { format!(":{}", host.port) } else { String::new() });
             let af = f(Face::Mono, W::R400, 11.0);
             let ar = self.kit.text_clip(&rui, Pos2::new(xs[1], cy), Align2::LEFT_CENTER, &addr, &af, p.muted, widths[1]);

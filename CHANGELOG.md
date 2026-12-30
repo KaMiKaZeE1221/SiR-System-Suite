@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.5 - 2026-12-30
+
+- **Add and Edit target:** the text in the Label, Address and TCP port boxes sits in the middle of its box again instead of against the bottom edge. The number boxes in Settings → Network (latency threshold and web port) use the same fix.
+- **Targets:** the small LAN or WAN tag after each target's name is gone, because the Category column already shows it.
+
 ## 0.2.4 - 2026-12-30
 
 - **No video memory while hidden.** One second after the suite is minimized, minimized to the tray or closed to the tray it lets go of the graphics card completely, and its VRAM drops to 0. Everything comes back when you open it. Monitoring, alerts, the frame cap and notifications keep running. If the on-screen overlay is on, only the small amount it needs stays in use (about 11 MB on a Radeon RX 6800 XT).
