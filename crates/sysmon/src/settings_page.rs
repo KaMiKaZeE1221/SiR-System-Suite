@@ -32,7 +32,7 @@ pub(crate) struct Tab {
 /// settings, but they change every page (theme, units, motion) or the suite's
 /// window and process (start-up, tray, logging, updates, backups).
 const GENERAL_TABS: &[Tab] = &[
-    Tab { key: "appearance", label: "Appearance", desc: "Theme, units and animations", glyph: icon::PALETTE2, sections: &["Color Theme", "Temperature Unit", "Animations"] },
+    Tab { key: "appearance", label: "Appearance", desc: "Theme, units, animations and graphs", glyph: icon::PALETTE2, sections: &["Color Theme", "Temperature Unit", "Animations", "Smooth Graphs"] },
     Tab { key: "startup", label: "Start-up & tray", desc: "Windows start-up, tray and Discord", glyph: icon::WINDOW_STACK, sections: &["Startup & Tray", "Discord Rich Presence"] },
     Tab { key: "notifications", label: "Notifications", desc: "Windows notifications and updates", glyph: icon::BELL_FILL, sections: &["Windows Notifications", "Notify Me About"] },
     Tab { key: "performance", label: "Performance & logs", desc: "Rendering, cache and logs", glyph: icon::SPEEDOMETER2, sections: &["Performance", "Recovery & Logging"] },
@@ -409,6 +409,7 @@ fn section_description(title: &str) -> &'static str {
         "Layout" => "Card sizes for the dashboard, Summary mode and the browser view",
         "Font Settings" => "Text size and typeface of the dashboard cards",
         "Animations" => "Motion on every page: hovers, switches, page changes, menus and dialogs",
+        "Smooth Graphs" => "Graphs that slide continuously instead of stepping once per reading",
         "On-Screen Overlay" => "Readings shown above games and desktop apps",
         "Temperature Unit" => "How temperatures are shown everywhere",
         "Custom Colors" => "Colours of the text, values and graphs on sensor cards",

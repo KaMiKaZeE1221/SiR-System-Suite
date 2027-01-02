@@ -68,6 +68,16 @@ pub fn spaced(
     rect
 }
 
+/// One line of text with its capitals, not its whole row, centred on `pos.y`. The row also
+/// has room for accents above and tails below, so centring it leaves text in a small box
+/// looking too low.
+#[allow(clippy::too_many_arguments)]
+pub fn centered(painter: &egui::Painter, pos: Pos2, align: egui::Align, value: &str, font: FontId, color: Color32, spacing: f32, max_width: f32) -> Rect {
+    let capital = galley(painter, "H", font.clone(), color);
+    let shift = if capital.mesh_bounds.is_positive() { capital.mesh_bounds.center().y - capital.size().y / 2.0 } else { 0.0 };
+    spaced(painter, pos - Vec2::new(0.0, shift), Align2([align, egui::Align::Center]), value, font, color, spacing, max_width)
+}
+
 /// Wrapped paragraph allocated in the current layout.
 pub fn paragraph(ui: &mut Ui, value: &str, font: FontId, color: Color32, width: f32, line_height: f32) -> Rect {
     let mut job = LayoutJob::single_section(
@@ -184,11 +194,11 @@ pub fn radial_glow(painter: &egui::Painter, center: Pos2, radius: f32, color: Co
 // Charts
 // ---------------------------------------------------------------------------
 
-/// `makePath` drawn as an area and a line inside `rect`.
+/// `makePath` drawn as an area and a line inside `rect`. `values` are `Track::line` points.
 pub fn chart(
     painter: &egui::Painter,
     rect: Rect,
-    values: &[f64],
+    values: &[(f32, f64)],
     max: f64,
     line: Color32,
     area: Color32,
@@ -197,24 +207,11 @@ pub fn chart(
     if values.is_empty() || rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
-    let max = if max > 0.0 { max } else { 1.0 };
-    let points: Vec<Pos2> = values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            let x = if values.len() == 1 {
-                rect.right()
-            } else {
-                rect.left() + index as f32 * rect.width() / (values.len() - 1) as f32
-            };
-            let y = rect.bottom() - (value.clamp(0.0, max) / max) as f32 * rect.height();
-            Pos2::new(x, y)
-        })
-        .collect();
+    let points = chart_points(rect, values, max);
     if area.a() > 0 {
         let mut mesh = Mesh::default();
         let bottom = rect.bottom();
-        let mut previous = Pos2::new(rect.left(), bottom);
+        let mut previous = points[0];
         let mut column = |from: Pos2, to: Pos2, mesh: &mut Mesh| {
             let base = mesh.vertices.len() as u32;
             mesh.colored_vertex(from, area);
@@ -224,12 +221,10 @@ pub fn chart(
             mesh.add_triangle(base, base + 1, base + 2);
             mesh.add_triangle(base, base + 2, base + 3);
         };
-        // The SVG area starts at the bottom-left corner and walks the points.
-        for point in &points {
+        for point in &points[1..] {
             column(previous, *point, &mut mesh);
             previous = *point;
         }
-        column(previous, Pos2::new(rect.right(), bottom), &mut mesh);
         painter.add(Shape::mesh(mesh));
     }
     if points.len() == 1 {
@@ -237,6 +232,23 @@ pub fn chart(
     } else {
         painter.add(Shape::line(points, Stroke::new(stroke, line)));
     }
+}
+
+/// The top of a graph's scale. In a smooth graph a new one eases in, so the line does not
+/// jump when a peak comes or goes.
+pub fn eased_top(ctx: &egui::Context, id: &str, top: f64, view: &crate::graph::View) -> f64 {
+    if !view.smooth {
+        return top;
+    }
+    ctx.animate_value_with_time(Id::unique(("pulse-graph-top", id)), top as f32, bus::motion::dur(0.35)).max(1.0) as f64
+}
+
+pub fn chart_points(rect: Rect, values: &[(f32, f64)], max: f64) -> Vec<Pos2> {
+    let max = if max > 0.0 { max } else { 1.0 };
+    values
+        .iter()
+        .map(|(across, value)| Pos2::new(rect.left() + across * rect.width(), rect.bottom() - (value.clamp(0.0, max) / max) as f32 * rect.height()))
+        .collect()
 }
 
 /// `<pattern id="grid">` and the `background-size: 45px 45px` grids.
@@ -503,13 +515,14 @@ pub fn select(
     boxed(ui.painter(), rect, style.radius, alpha(style.fill, opacity), alpha(border, opacity));
     let text_font = font(style.font_size, 400);
     let arrow_space = 18.0;
-    text(
+    centered(
         ui.painter(),
         Pos2::new(rect.left() + style.padding, rect.center().y),
-        Align2::LEFT_CENTER,
+        egui::Align::Min,
         label,
         text_font.clone(),
         alpha(theme.text, opacity),
+        0.0,
         rect.width() - style.padding - arrow_space,
     );
     // Chromium's dropdown chevron.
@@ -544,13 +557,14 @@ pub fn select(
                                 if item_response.hovered() { theme.accent_a(0.22) } else { theme.surface3 },
                             );
                         }
-                        text(
+                        centered(
                             ui.painter(),
                             Pos2::new(item.left() + 8.0, item.center().y),
-                            Align2::LEFT_CENTER,
+                            egui::Align::Min,
                             label,
                             text_font.clone(),
                             theme.text,
+                            0.0,
                             item.width() - 12.0,
                         );
                         if item_response.clicked() && !selected {

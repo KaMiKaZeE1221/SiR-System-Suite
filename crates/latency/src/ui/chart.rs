@@ -53,22 +53,55 @@ struct Pt {
     v: f64,
 }
 
+/// The value at `t` on the line from `a` to `b`.
+fn between(a: Pt, b: Pt, t: i64) -> Pt {
+    let part = (t - a.t) as f64 / (b.t - a.t).max(1) as f64;
+    Pt { t, v: a.v + (b.v - a.v) * part }
+}
+
+/// Ends a smooth line exactly at the right edge: it runs behind the readings, so the next
+/// one is usually there and its line slides in. Without one the last value goes on.
+fn end_at(line: &mut Vec<Pt>, t_max: i64) {
+    while line.len() > 1 && line[line.len() - 2].t >= t_max {
+        line.pop();
+    }
+    let Some(last) = line.last().copied() else { return };
+    if last.t < t_max {
+        line.push(Pt { t: t_max, v: last.v });
+    } else if line.len() > 1 {
+        let index = line.len() - 1;
+        line[index] = between(line[index - 1], last, t_max);
+    } else {
+        // The first reading has yet to slide in.
+        line.clear();
+    }
+}
+
+/// The top of a smooth graph's scale eases to a new value, so its lines do not jump.
+fn eased(ctx: &egui::Context, key: &str, top: f64, smooth: bool) -> f64 {
+    if !smooth {
+        return top;
+    }
+    ctx.animate_value_with_time(egui::Id::unique(("latency-graph-top", key)), top as f32, bus::motion::dur(0.35)).max(0.01) as f64
+}
+
 /// Splits a host's history into drawable segments (`draw()` in chart.js).
 fn segments(points: &VecDeque<HistoryPoint>, t_min: i64, t_max: i64, smooth: bool) -> Vec<Vec<Pt>> {
     let mut segs = vec![];
     let mut current: Vec<Pt> = vec![];
-    let mut carry: Option<f64> = None;
+    // The last reading before the left edge: where a smooth line comes in from.
+    let mut before: Option<Pt> = None;
     for p in points {
         if p.0 < t_min {
-            if let Some(v) = p.1 {
-                carry = Some(v);
+            if let Some(v) = p.1.or(before.map(|b| b.v)) {
+                before = Some(Pt { t: p.0, v });
             }
             continue;
         }
         match p.1 {
             None => {
                 if smooth {
-                    let last = current.last().map(|c| c.v).or(carry);
+                    let last = current.last().map(|c| c.v).or(before.map(|b| b.v));
                     match last {
                         Some(v) => current.push(Pt { t: p.0, v }),
                         None => {
@@ -87,8 +120,8 @@ fn segments(points: &VecDeque<HistoryPoint>, t_min: i64, t_max: i64, smooth: boo
             }
             Some(v) => {
                 if smooth && current.is_empty() {
-                    if let Some(c) = carry {
-                        current.push(Pt { t: t_min, v: c });
+                    if let Some(b) = before.filter(|_| p.0 > t_min) {
+                        current.push(between(b, Pt { t: p.0, v }, t_min));
                     }
                 }
                 current.push(Pt { t: p.0, v });
@@ -96,11 +129,7 @@ fn segments(points: &VecDeque<HistoryPoint>, t_min: i64, t_max: i64, smooth: boo
         }
     }
     if smooth {
-        if let Some(last) = current.last().copied() {
-            if t_max - last.t > 1200 {
-                current.push(Pt { t: t_max, v: last.v });
-            }
-        }
+        end_at(&mut current, t_max);
     }
     if current.len() > 1 {
         segs.push(current);
@@ -196,7 +225,8 @@ pub fn draw_chart(kit: &mut Kit, ui: &mut Ui, rect: Rect, input: &ChartInput) {
     let tick_count = ((y_max / step).round() as i64).max(2);
 
     let x_for = |t: i64| ox + pad_l + ((t - t_min) as f32 / ((t_max - t_min).max(1)) as f32) * plot_w;
-    let y_for = |v: f64| oy + pad_t + (1.0 - (v / y_max) as f32) * plot_h;
+    let scale = eased(ui.ctx(), "chart", y_max, input.smooth);
+    let y_for = |v: f64| oy + pad_t + (1.0 - (v / scale).min(1.0) as f32) * plot_h;
     let ppp = ui.ctx().pixels_per_point();
     let snap = |v: f32| (v * ppp).round() / ppp + 0.5 / ppp;
 
@@ -245,7 +275,7 @@ pub fn draw_chart(kit: &mut Kit, ui: &mut Ui, rect: Rect, input: &ChartInput) {
     let red_tick = pal.red.alpha(0.65).c32();
     for host in &visible_hosts {
         for p in hist(&host.id) {
-            if p.0 < t_min || p.2 != 0 {
+            if p.0 < t_min || p.0 > t_max || p.2 != 0 {
                 continue;
             }
             let x = x_for(p.0);
@@ -298,7 +328,7 @@ pub fn draw_chart(kit: &mut Kit, ui: &mut Ui, rect: Rect, input: &ChartInput) {
         let points = hist(&host.id);
         let mut nearest: Option<HistoryPoint> = None;
         let mut best = f64::INFINITY;
-        for p in points.iter().rev() {
+        for p in points.iter().rev().filter(|p| p.0 <= t_max) {
             let delta = (p.0 as f64 - time).abs();
             if delta < best {
                 best = delta;
@@ -379,8 +409,9 @@ fn egui_font(w: W, size: f32, ls: f32) -> super::kit::Font {
     super::kit::fl(Face::Text, w, size, ls)
 }
 
-/// `drawSparkline(canvas, points, color, windowSec, smooth)`.
-pub fn draw_spark(ui: &Ui, rect: Rect, points: Option<&VecDeque<HistoryPoint>>, color: &str, red: C, window_sec: i64, smooth: bool, now: i64) {
+/// `drawSparkline(canvas, points, color, windowSec, smooth)`. `key` names the target.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_spark(ui: &Ui, key: &str, rect: Rect, points: Option<&VecDeque<HistoryPoint>>, color: &str, red: C, window_sec: i64, smooth: bool, now: i64) {
     let painter = ui.painter_at(rect.expand(1.0));
     let (w, h) = (rect.width(), rect.height());
     let span = window_sec.max(1) * 1000;
@@ -389,45 +420,41 @@ pub fn draw_spark(ui: &Ui, rect: Rect, points: Option<&VecDeque<HistoryPoint>>, 
     let points = points.unwrap_or(&empty);
     let base_color = if crate::settings_model::normalize_color(Some(&serde_json::Value::String(color.to_string())), "").is_empty() { "#94a3b8" } else { color };
 
-    let mut samples: Vec<(i64, f64)> = vec![];
-    let mut carry: Option<f64> = None;
+    let mut samples: Vec<Pt> = vec![];
+    let mut before: Option<Pt> = None;
     for p in points {
         if p.0 < t_min {
-            if let Some(v) = p.1 {
-                carry = Some(v);
+            if let Some(v) = p.1.or(before.map(|b| b.v)) {
+                before = Some(Pt { t: p.0, v });
             }
             continue;
         }
         match p.1 {
             None => {
                 if smooth {
-                    if let Some(v) = samples.last().map(|s| s.1).or(carry) {
-                        samples.push((p.0, v));
+                    if let Some(v) = samples.last().or(before.as_ref()).map(|s| s.v) {
+                        samples.push(Pt { t: p.0, v });
                     }
                 }
             }
             Some(v) => {
                 if smooth && samples.is_empty() {
-                    if let Some(c) = carry {
-                        samples.push((t_min, c));
+                    if let Some(b) = before.filter(|_| p.0 > t_min) {
+                        samples.push(between(b, Pt { t: p.0, v }, t_min));
                     }
                 }
-                samples.push((p.0, v));
+                samples.push(Pt { t: p.0, v });
             }
         }
     }
     if smooth {
-        if let Some(last) = samples.last().copied() {
-            if now - last.0 > 1200 {
-                samples.push((now, last.1));
-            }
-        }
+        end_at(&mut samples, now);
     }
     let ox = rect.left();
     let oy = rect.top();
     if samples.len() < 2 {
         if smooth {
-            if let Some(v) = carry {
+            if let Some(v) = before.map(|b| b.v) {
                 let max_v = (v * 1.18).max(0.6);
                 let y = oy + h - 3.0 - (v / max_v) as f32 * (h - 7.0);
                 painter.hline((ox + 1.0)..=(ox + w - 1.0), y, Stroke::new(1.2, c32(base_color, 0.45)));
@@ -437,11 +464,11 @@ pub fn draw_spark(ui: &Ui, rect: Rect, points: Option<&VecDeque<HistoryPoint>>, 
         painter.hline((ox + 1.0)..=(ox + w - 1.0), oy + h - 4.5, Stroke::new(1.0, c32(base_color, 0.22)));
         return;
     }
-    let max_value = samples.iter().map(|s| s.1).fold(0.0, f64::max);
-    let max_value = (max_value * 1.18).max(0.6);
+    let max_value = samples.iter().map(|s| s.v).fold(0.0, f64::max);
+    let max_value = eased(ui.ctx(), key, (max_value * 1.18).max(0.6), smooth);
     let x_for = |t: i64| ox + 1.0 + ((t - t_min) as f32 / ((now - t_min).max(1)) as f32) * (w - 2.0);
-    let y_for = |v: f64| oy + h - 3.0 - (v / max_value) as f32 * (h - 7.0);
-    let pts: Vec<Pos2> = samples.iter().map(|s| Pos2::new(x_for(s.0), y_for(s.1))).collect();
+    let y_for = |v: f64| oy + h - 3.0 - (v / max_value).min(1.0) as f32 * (h - 7.0);
+    let pts: Vec<Pos2> = samples.iter().map(|s| Pos2::new(x_for(s.t), y_for(s.v))).collect();
     // Gradient 0 → h: 0.26 → 0.01 alpha, closed at h - 2.
     let mut mesh = area_mesh(&pts, oy, oy + h - 2.0, base_color, 0.26, 0.01);
     // area_mesh interpolates from top_y; adjust so alpha follows the canvas gradient (0..h).
@@ -453,11 +480,40 @@ pub fn draw_spark(ui: &Ui, rect: Rect, points: Option<&VecDeque<HistoryPoint>>, 
     painter.add(Shape::line(pts, Stroke::new(1.35, c32(base_color, 0.9))));
     let red_c = red.c32();
     for p in points {
-        if p.0 < t_min || p.2 != 0 {
+        if p.0 < t_min || p.0 > now || p.2 != 0 {
             continue;
         }
         let x = x_for(p.0);
         painter.rect_filled(Rect::from_min_size(Pos2::new(x - 0.75, oy + h - 2.5), Vec2::new(1.5, 2.5)), 0.0, red_c);
     }
     let _ = epaint::Shadow::NONE;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn history(points: &[(i64, Option<f64>)]) -> VecDeque<HistoryPoint> {
+        points.iter().map(|(t, v)| (*t, *v, u8::from(v.is_some()))).collect()
+    }
+
+    fn line(points: &[(i64, Option<f64>)], t_min: i64, t_max: i64) -> Vec<(i64, f64)> {
+        segments(&history(points), t_min, t_max, true).concat().iter().map(|p| (p.t, p.v)).collect()
+    }
+
+    #[test]
+    fn smooth_lines_are_cut_at_both_edges() {
+        let points = [(0, Some(10.0)), (1000, Some(20.0)), (2000, Some(40.0)), (3000, Some(0.0))];
+        assert_eq!(line(&points, 500, 2500), vec![(500, 15.0), (1000, 20.0), (2000, 40.0), (2500, 20.0)]);
+        // Two readings that have yet to slide in, and none.
+        assert_eq!(line(&points, 0, 1500), vec![(0, 10.0), (1000, 20.0), (1500, 30.0)]);
+        assert_eq!(line(&points, 2000, 4000), vec![(2000, 40.0), (3000, 0.0), (4000, 0.0)]);
+        assert!(line(&points[1..], -4000, 500).is_empty());
+    }
+
+    #[test]
+    fn smooth_lines_bridge_lost_probes() {
+        let points = [(0, Some(10.0)), (1000, None), (2000, Some(30.0)), (3000, None)];
+        assert_eq!(line(&points, 0, 2500), vec![(0, 10.0), (1000, 10.0), (2000, 30.0), (2500, 30.0)]);
+    }
 }

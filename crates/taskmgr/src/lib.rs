@@ -7,6 +7,7 @@ mod app;
 mod backend;
 mod engine_sampler;
 mod gpu;
+mod graph;
 mod icons;
 mod model;
 mod network;

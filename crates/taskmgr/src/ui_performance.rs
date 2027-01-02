@@ -4,8 +4,10 @@
 use eframe::egui::{self, Align2, Color32, CursorIcon, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 use crate::app::PulseApp;
+use crate::graph::View;
 use crate::model::{format_bytes, format_duration, format_link_speed, format_rate, locale_number, to_fixed};
 use crate::theme::{self, Theme, alpha, font};
+use crate::settings::{PERFORMANCE_LIST_RANGE, PERFORMANCE_LIST_WIDTH};
 use crate::widgets::{self as w, FieldStyle};
 
 struct ResourceEntry {
@@ -33,23 +35,15 @@ fn scaled_grid(painter: &egui::Painter, rect: Rect, columns: f32, rows: f32, col
 }
 
 /// Vertical gradient area (`perfGradient`) under the big chart line.
-fn gradient_chart(painter: &egui::Painter, rect: Rect, values: &[f64], max: f64, color: Color32) {
+fn gradient_chart(painter: &egui::Painter, rect: Rect, values: &[(f32, f64)], max: f64, color: Color32) {
     if values.is_empty() {
         return;
     }
-    let max = if max > 0.0 { max } else { 1.0 };
-    let points: Vec<Pos2> = values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            let x = if values.len() == 1 { rect.right() } else { rect.left() + index as f32 * rect.width() / (values.len() - 1) as f32 };
-            Pos2::new(x, rect.bottom() - (value.clamp(0.0, max) / max) as f32 * rect.height())
-        })
-        .collect();
+    let points = w::chart_points(rect, values, max);
     let top_color = alpha(color, 0.26);
     let bottom_color = alpha(color, 0.02);
     let mut mesh = egui::Mesh::default();
-    let mut previous = Pos2::new(rect.left(), rect.bottom());
+    let mut previous = points[0];
     let shade = |y: f32| {
         let t = ((y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
         w::lerp_color(top_color, bottom_color, t)
@@ -63,11 +57,10 @@ fn gradient_chart(painter: &egui::Painter, rect: Rect, values: &[f64], max: f64,
         mesh.add_triangle(base, base + 1, base + 2);
         mesh.add_triangle(base, base + 2, base + 3);
     };
-    for point in &points {
+    for point in &points[1..] {
         column(previous, *point, &mut mesh);
         previous = *point;
     }
-    column(previous, Pos2::new(rect.right(), rect.bottom()), &mut mesh);
     painter.add(egui::Shape::mesh(mesh));
     w::chart(painter, rect, values, max, color, Color32::TRANSPARENT, 2.0);
 }
@@ -78,9 +71,29 @@ impl PulseApp {
         let width = ui.available_width();
         let height = (self.viewport_height(ui) - 172.0).max(500.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-        let list_rect = Rect::from_min_size(rect.min, Vec2::new(235.0, height));
-        let main = Rect::from_min_max(Pos2::new(rect.left() + 235.0 + 22.0, rect.top()), rect.max);
+        // The gap between the device list and the graphs is the handle that resizes the list.
+        const GAP: f32 = 22.0;
+        let list_width = self.settings.performance_list_width.min((width * 0.5).max(*PERFORMANCE_LIST_RANGE.start()));
+        let list_rect = Rect::from_min_size(rect.min, Vec2::new(list_width, height));
+        let main = Rect::from_min_max(Pos2::new(list_rect.right() + GAP, rect.top()), rect.max);
         self.resource_list(ui, &theme, list_rect);
+        let gap = Rect::from_min_max(Pos2::new(list_rect.right() + 2.0, rect.top()), Pos2::new(main.left() - 2.0, rect.bottom()));
+        let handle = ui.interact(gap, Id::unique("pulse-resource-resize"), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeHorizontal);
+        if handle.hovered() || handle.dragged() {
+            let color = if handle.dragged() { theme.accent } else { theme.border_strong };
+            ui.painter().vline(gap.center().x, gap.y_range(), Stroke::new(2.0, color));
+        }
+        if handle.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+            self.settings.performance_list_width = (list_width + handle.drag_delta().x).clamp(*PERFORMANCE_LIST_RANGE.start(), *PERFORMANCE_LIST_RANGE.end());
+        }
+        if handle.double_clicked() {
+            self.settings.performance_list_width = PERFORMANCE_LIST_WIDTH;
+        }
+        if handle.drag_stopped() || handle.double_clicked() {
+            self.save_settings();
+        }
+        handle.on_hover_text("Drag to change the width of the list. Double-click to reset it.");
         if self.snapshot.is_none() {
             return;
         }
@@ -194,8 +207,8 @@ impl PulseApp {
         let resource = self.performance_resource.clone();
         let memory = &snapshot.memory;
         let memory_percent = if memory.total > 0.0 { memory.used / memory.total * 100.0 } else { 0.0 };
-        let mut values = self.series.cpu.clone();
-        let mut max = 100.0;
+        let view = self.graph_view(ui.ctx(), self.settings.smooth_performance);
+        let mut values = self.series.cpu.line(&view);
         let mut title = "CPU".to_owned();
         let mut subtitle = if info.cpu.is_empty() { "Overall processor utilization".to_owned() } else { info.cpu.clone() };
         let mut value = format!("{}%", to_fixed(snapshot.cpu, 0));
@@ -214,7 +227,7 @@ impl PulseApp {
             ("Logical processors".into(), logical),
         ];
         if resource == "memory" {
-            values = self.series.memory.clone();
+            values = self.series.memory.line(&view);
             title = "Memory".into();
             subtitle = "Physical memory in use".into();
             value = format_bytes(memory.used);
@@ -231,8 +244,6 @@ impl PulseApp {
             ];
         } else if resource == "network" {
             let adapter = info.adapters.first();
-            values = self.series.network_down.clone();
-            max = values.iter().copied().fold(1024.0, f64::max);
             title = if adapter.is_some_and(|a| a.kind == "Wireless80211") { "Wi-Fi".into() } else { "Ethernet".into() };
             subtitle = adapter.map(|a| a.description.clone()).filter(|d| !d.is_empty()).unwrap_or_else(|| "Active network adapters".into());
             value = format_rate(snapshot.network.received);
@@ -259,7 +270,7 @@ impl PulseApp {
             if let Some(disk) = info.disks.get(index) {
                 let activity = snapshot.disks.iter().find(|item| item.name == disk.name).cloned().unwrap_or_default();
                 let active = activity.activity.min(100.0);
-                values = self.series.disks.get(&disk.name).cloned().unwrap_or_else(|| vec![active]);
+                values = self.series.disks.get(&disk.name).map(|track| track.line(&view)).unwrap_or_else(|| vec![(1.0, active)]);
                 title = format!("Disk {}", disk.name);
                 subtitle = [&disk.model, &disk.label, &disk.filesystem].iter().find(|v| !v.is_empty()).map(|v| (*v).clone()).unwrap_or_else(|| "Local disk".into());
                 value = format!("{}%", to_fixed(active, 0));
@@ -279,7 +290,6 @@ impl PulseApp {
             && let Some(gpu) = info.gpu.get(index)
         {
             let metrics = self.gpu_view(index);
-            values = self.series.gpu.get(&index).cloned().unwrap_or_else(|| vec![metrics.utilization]);
             title = format!("GPU {index}");
             subtitle = gpu.name.clone();
             value = format!("{}%", to_fixed(metrics.utilization, 0));
@@ -316,11 +326,7 @@ impl PulseApp {
         let number_rect = Rect::from_min_size(Pos2::new(header.right() - number_width, header.top()), Vec2::new(number_width, 80.0));
         w::spaced(&painter, Pos2::new(number_rect.right(), header.top()), Align2::RIGHT_TOP, &value, font(32.0, 450), theme.text, -1.5, f32::INFINITY);
         w::spaced(&painter, Pos2::new(number_rect.right(), header.top() + 40.0), Align2::RIGHT_TOP, &unit.to_uppercase(), font(9.0, 400), theme.muted, 1.0, f32::INFINITY);
-        let mut actions_left = number_rect.left();
-        if resource == "cpu" {
-            actions_left = self.cpu_graph_toggle(ui, theme, Pos2::new(number_rect.left() - 18.0, header.top()), snapshot.cpu_cores.len());
-        }
-        let text_width = actions_left - header.left() - 18.0;
+        let text_width = number_rect.left() - header.left() - 18.0;
         w::spaced(&painter, Pos2::new(header.left(), header.top()), Align2::LEFT_TOP, "REAL-TIME PERFORMANCE", font(9.0, 700), theme.accent, 1.8, text_width);
         w::text(&painter, Pos2::new(header.left(), header.top() + 12.0 + 3.0), Align2::LEFT_TOP, &title, font(25.0, 700), theme.text, text_width);
         w::text(&painter, Pos2::new(header.left(), header.top() + 12.0 + 3.0 + 31.0 + 3.0), Align2::LEFT_TOP, &subtitle, font(theme.secondary, 400), theme.text_a(0.78), text_width);
@@ -348,19 +354,21 @@ impl PulseApp {
         let chart_rect = Rect::from_min_max(Pos2::new(rect.left(), header.bottom()), Pos2::new(rect.right(), grid_rect.top() - 12.0));
         let chart_rect = if chart_rect.height() < 270.0 { Rect::from_min_size(chart_rect.min, Vec2::new(chart_rect.width(), 270.0)) } else { chart_rect };
         if resource == "network" {
-            self.network_charts(&painter, theme, chart_rect, &snapshot);
+            self.network_charts(&painter, theme, chart_rect, &snapshot, &view);
             return;
         }
         painter.rect_filled(chart_rect, 10.0, theme.surface);
         let clip = painter.with_clip_rect(chart_rect.shrink(1.0).intersect(painter.clip_rect()));
         let show_cores = resource == "cpu" && self.cpu_graph_mode == "cores";
         if show_cores {
-            self.cpu_core_charts(ui, theme, chart_rect.shrink(10.0), &snapshot.cpu_cores);
+            self.cpu_core_charts(ui, theme, chart_rect.shrink(10.0), &snapshot.cpu_cores, &view);
         } else if let Some((index, metrics)) = gpu_selected {
-            self.gpu_engine_charts(ui, theme, chart_rect.shrink(10.0), index, &metrics.engines);
+            self.gpu_engine_charts(ui, theme, chart_rect.shrink(10.0), index, &metrics.engines, &view);
         } else {
-            scaled_grid(&clip, chart_rect, 20.0, 8.0, theme.grid(0.06));
-            gradient_chart(&clip, chart_rect, &values, max, theme.accent);
+            if resource != "cpu" || self.settings.cpu_core_grid {
+                scaled_grid(&clip, chart_rect, 20.0, 8.0, theme.grid(0.06));
+            }
+            gradient_chart(&clip, chart_rect, &values, 100.0, theme.accent);
             let label_font = font(theme.secondary, 600);
             let inner = chart_rect.shrink2(Vec2::new(10.0, 8.0));
             w::text(&painter, inner.left_top(), Align2::LEFT_TOP, "100%", label_font.clone(), theme.muted, 80.0);
@@ -370,47 +378,52 @@ impl PulseApp {
         painter.rect_stroke(chart_rect, 10.0, Stroke::new(1.0, theme.accent_a(0.18)), StrokeKind::Inside);
     }
 
-    /// `.chart-mode-toggle` anchored at its top-right corner; returns its left edge.
-    fn cpu_graph_toggle(&mut self, ui: &mut Ui, theme: &Theme, top_right: Pos2, cores: usize) -> f32 {
+    /// The CPU graph's buttons in the page heading, anchored at their top-right corner: one
+    /// switches between the overall graph and the individual cores, one shows or hides the grid.
+    pub(crate) fn cpu_graph_buttons(&mut self, ui: &mut Ui, theme: &Theme, top_right: Pos2) {
         let painter = ui.painter().clone();
-        let size = theme.overall;
-        let label_font = font(size, 400);
+        let cores = self.snapshot.as_ref().map_or(0, |snapshot| snapshot.cpu_cores.len());
         let count = if cores > 0 { cores } else { self.static_info.logical as usize };
-        let options = [("overall", "Overall".to_owned()), ("cores", format!("Individual cores ({count})"))];
-        let button_height = (size * 1.25 + 4.0).max(30.0);
-        let caption_width = w::spaced_width(&painter, "GRAPH VIEW", label_font.clone(), 0.6) + 18.0;
-        let widths: Vec<f32> = options.iter().map(|(_, label)| w::text_width(&painter, label, label_font.clone()) + 22.0).collect();
-        let total = 4.0 + caption_width + widths.iter().sum::<f32>() + 4.0;
-        let rect = Rect::from_min_size(Pos2::new(top_right.x - total, top_right.y), Vec2::new(total, button_height + 8.0 + 2.0));
-        w::boxed(&painter, rect, 8.0, theme.surface, theme.border_strong);
-        w::spaced(&painter, Pos2::new(rect.left() + 5.0 + 9.0, rect.center().y), Align2::LEFT_CENTER, "GRAPH VIEW", label_font.clone(), theme.muted, 0.6, caption_width);
-        let mut x = rect.left() + 5.0 + caption_width;
-        let mut chosen = None;
-        for (index, (key, label)) in options.iter().enumerate() {
-            let button = Rect::from_min_size(Pos2::new(x, rect.top() + 5.0), Vec2::new(widths[index], button_height));
-            let active = self.cpu_graph_mode == *key;
-            let response = ui.interact(button, Id::unique(("pulse-cpu-graph", *key)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-            let radius = if index == 0 { egui::CornerRadius { nw: 5, sw: 5, ne: 0, se: 0 } } else { egui::CornerRadius { nw: 0, sw: 0, ne: 5, se: 5 } };
-            let (fill, border, color) = if active {
-                (theme.accent, theme.accent, Color32::from_rgb(0x07, 0x13, 0x0f))
-            } else {
-                (theme.surface2, theme.border, if response.hovered() { theme.text } else { theme.muted })
-            };
-            painter.rect(button, radius, fill, Stroke::new(1.0, border), StrokeKind::Inside);
-            w::text(&painter, button.center(), Align2::CENTER_CENTER, label, label_font.clone(), color, button.width());
-            if response.clicked() {
-                chosen = Some(*key);
+        let show_cores = self.cpu_graph_mode == "cores";
+        let button = |ui: &mut Ui, right: f32, id: &str, hint: &str, active: bool| {
+            let rect = Rect::from_min_size(Pos2::new(right - 36.0, top_right.y), Vec2::new(36.0, 34.0));
+            let response = ui.interact(rect, Id::unique(("pulse-cpu-graph", id)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint);
+            let fill = if response.hovered() { theme::brighten(theme.surface2, 1.11) } else { theme.surface2 };
+            w::boxed(ui.painter(), rect, 8.0, fill, if active { theme.accent_a(0.6) } else { theme.border_strong });
+            (rect, if active { theme.accent } else { theme.text }, response.clicked())
+        };
+        let hint = if show_cores { "Show one overall graph".to_owned() } else { format!("Show individual cores ({count})") };
+        let (rect, color, switch_mode) = button(ui, top_right.x, "mode", &hint, false);
+        let center = rect.center();
+        let stroke = Stroke::new(1.5, color);
+        // The icon shows what a click brings: one line, or a tile for each core.
+        if show_cores {
+            painter.add(egui::Shape::line([(-8.0, -7.0), (-8.0, 7.0), (8.0, 7.0)].map(|(x, y)| center + Vec2::new(x, y)).to_vec(), stroke));
+            painter.add(egui::Shape::line([(-5.0, 3.0), (-1.5, -2.0), (1.5, 1.0), (7.0, -5.0)].map(|(x, y)| center + Vec2::new(x, y)).to_vec(), stroke));
+        } else {
+            for (x, y) in [(-4.5, -4.5), (4.5, -4.5), (-4.5, 4.5), (4.5, 4.5)] {
+                painter.rect_stroke(Rect::from_center_size(center + Vec2::new(x, y), Vec2::splat(6.5)), 1.5, stroke, StrokeKind::Middle);
             }
-            x += widths[index];
         }
-        if let Some(mode) = chosen {
-            self.cpu_graph_mode = mode.to_owned();
+        let on = self.settings.cpu_core_grid;
+        let (rect, color, switch_grid) = button(ui, rect.left() - 8.0, "grid", if on { "Hide the grid" } else { "Show a grid behind the graph" }, on);
+        let (center, stroke) = (rect.center(), Stroke::new(1.25, color));
+        for offset in [-3.0, 3.0] {
+            painter.vline(center.x + offset, center.y - 8.0..=center.y + 8.0, stroke);
+            painter.hline(center.x - 8.0..=center.x + 8.0, center.y + offset, stroke);
+        }
+        if switch_mode {
+            self.cpu_graph_mode = if show_cores { "overall" } else { "cores" }.to_owned();
+        }
+        if switch_grid {
+            self.settings.cpu_core_grid = !self.settings.cpu_core_grid;
+        }
+        if switch_mode || switch_grid {
             self.save_settings();
         }
-        rect.left()
     }
 
-    fn cpu_core_charts(&self, ui: &mut Ui, theme: &Theme, rect: Rect, cores: &[f64]) {
+    fn cpu_core_charts(&self, ui: &mut Ui, theme: &Theme, rect: Rect, cores: &[f64], view: &View) {
         let count = cores.len();
         let columns = ((count.max(1) as f64).sqrt().ceil() as usize).clamp(2, 8);
         let rows = count.div_ceil(columns).max(1);
@@ -434,7 +447,11 @@ impl PulseApp {
                     continue;
                 }
                 w::boxed(painter, card, 6.0, theme.surface2, theme.border);
-                let series = self.series.cpu_cores.get(index).cloned().unwrap_or_else(|| vec![*value]);
+                let series = self.series.cpu_cores.get(index).map(|track| track.line(view)).unwrap_or_else(|| vec![(1.0, *value)]);
+                if self.settings.cpu_core_grid {
+                    let clip = painter.with_clip_rect(card.shrink(1.0).intersect(painter.clip_rect()));
+                    scaled_grid(&clip, card, 10.0, 6.0, theme.grid(0.06));
+                }
                 let chart = Rect::from_min_max(Pos2::new(card.left() + 3.0, card.top() + 20.0), Pos2::new(card.right() - 3.0, card.bottom() - 3.0));
                 w::chart(painter, chart, &series, 100.0, theme.accent, theme.accent_a(0.08), 1.5);
                 w::text(painter, Pos2::new(card.left() + 7.0, card.top() + 7.0), Align2::LEFT_TOP, &format!("CPU {}", index + 1), font(10.0, 650), theme.text, card_width / 2.0);
@@ -443,7 +460,7 @@ impl PulseApp {
         });
     }
 
-    fn gpu_engine_charts(&mut self, ui: &mut Ui, theme: &Theme, rect: Rect, index: usize, all_engines: &[crate::model::GpuEngine]) {
+    fn gpu_engine_charts(&mut self, ui: &mut Ui, theme: &Theme, rect: Rect, index: usize, all_engines: &[crate::model::GpuEngine], view: &View) {
         let painter = ui.painter().clone();
         let mut engines: Vec<crate::model::GpuEngine> = Vec::new();
         for engine in all_engines {
@@ -512,7 +529,7 @@ impl PulseApp {
             painter.rect_filled(card, 8.0, theme.surface2);
             let clip = painter.with_clip_rect(card.shrink(1.0).intersect(painter.clip_rect()));
             w::grid(&clip, card, 36.0, theme.grid(0.025));
-            let values = self.series.gpu_engines.get(&index).and_then(|map| map.get(&engine.name)).cloned().unwrap_or_else(|| vec![engine.value]);
+            let values = self.series.gpu_engines.get(&index).and_then(|map| map.get(&engine.name)).map(|track| track.line(view)).unwrap_or_else(|| vec![(1.0, engine.value)]);
             let chart = Rect::from_min_max(Pos2::new(card.left() + 5.0, card.top() + 43.0), Pos2::new(card.right() - 5.0, card.bottom() - 5.0));
             w::chart(&clip, chart, &values, 100.0, colors[slot].0, colors[slot].1, 1.7);
             painter.rect_stroke(card, 8.0, Stroke::new(1.0, theme.border), StrokeKind::Inside);
@@ -531,7 +548,7 @@ impl PulseApp {
             w::text(&painter, Pos2::new(card.left() + 10.0, card.top() + 8.0 + theme.secondary * 1.25 + 2.0), Align2::LEFT_TOP, &format!("{}%", to_fixed(engine.value, 0)), font(15.0, 600), theme.text, text_width);
             if slot == 0 {
                 w::boxed(&painter, select_rect, 5.0, theme.surface, theme.border);
-                w::spaced(&painter, select_rect.center(), Align2::CENTER_CENTER, "PRIMARY ENGINE", header_font, theme.text, 0.65, select_width);
+                w::centered(&painter, select_rect.center(), egui::Align::Center, "PRIMARY ENGINE", header_font, theme.text, 0.65, select_width);
             } else {
                 let style = FieldStyle { fill: theme.surface, border: theme.border_strong, radius: 5.0, padding: 6.0, font_size: theme.overall };
                 if let Some(value) = w::select(ui, theme, ("gpu-engine", index, slot), select_rect, style, &options, &engine.name, true) {
@@ -549,7 +566,7 @@ impl PulseApp {
         }
     }
 
-    fn network_charts(&self, painter: &egui::Painter, theme: &Theme, rect: Rect, snapshot: &crate::model::Snapshot) {
+    fn network_charts(&self, painter: &egui::Painter, theme: &Theme, rect: Rect, snapshot: &crate::model::Snapshot, view: &View) {
         let gap = 10.0;
         let half = (rect.height() - gap) / 2.0;
         let cards = [
@@ -561,13 +578,81 @@ impl PulseApp {
             painter.rect_filled(card, 10.0, theme.surface);
             let clip = painter.with_clip_rect(card.shrink(1.0).intersect(painter.clip_rect()));
             w::grid(&clip, card, 45.0, theme.grid(0.035));
-            let max = series.iter().copied().fold(1024.0, f64::max);
+            let max = w::eased_top(painter.ctx(), label, series.peak(1024.0), view);
             let chart = Rect::from_min_max(Pos2::new(card.left() + 7.0, card.top() + 34.0), Pos2::new(card.right() - 7.0, card.bottom() - 7.0));
-            w::chart(&clip, chart, series, max, line, area, 2.0);
+            w::chart(&clip, chart, &series.line(view), max, line, area, 2.0);
             painter.rect_stroke(card, 10.0, Stroke::new(1.0, border), StrokeKind::Inside);
             let center_y = card.top() + 9.0 + 9.0;
             w::spaced(painter, Pos2::new(card.left() + 12.0, center_y), Align2::LEFT_CENTER, label, font(theme.secondary, 700), theme.text, 0.8, card.width() / 2.0);
             w::text(painter, Pos2::new(card.right() - 12.0, center_y), Align2::RIGHT_CENTER, &value, font(13.0, 700), theme.text, card.width() / 2.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::Shared;
+    use crate::model::Snapshot;
+    use crate::settings::{Behavior, UiSettings};
+    use eframe::egui::{Event, PointerButton, RawInput};
+
+    fn frame(ctx: &egui::Context, app: &mut PulseApp, events: Vec<Event>) {
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 900.0)));
+        let mut output = ctx.run_ui(RawInput { screen_rect, events, ..Default::default() }, |ui| {
+            app.page_toolbar(ui);
+            app.performance_page(ui);
+        });
+        output.textures_delta.clear();
+    }
+
+    fn press(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() }
+    }
+
+    fn click(ctx: &egui::Context, app: &mut PulseApp, pos: Pos2) {
+        for event in [Event::PointerMoved(pos), press(pos, true), press(pos, false)] {
+            frame(ctx, app, vec![event]);
+        }
+    }
+
+    fn button(ctx: &egui::Context, name: &str) -> Pos2 {
+        ctx.read_response(Id::unique(("pulse-cpu-graph", name))).expect(name).rect.center()
+    }
+
+    #[test]
+    fn list_and_cpu_buttons_react_and_are_saved() {
+        let dir = std::env::temp_dir().join(format!("sir-performance-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = egui::Context::default();
+        let settings = UiSettings { network_tools_enabled: false, cpu_graph_mode: "overall".into(), ..UiSettings::default() };
+        let mut app = PulseApp::new(&ctx, Shared::new(dir.clone(), &settings), settings, Behavior::load(&dir), None, false);
+        app.page = crate::app::Page::Performance;
+        app.performance_resource = "cpu".into();
+        app.snapshot = Some(Snapshot { cpu_cores: vec![10.0; 4], ..Default::default() });
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![]);
+
+        let at = ctx.read_response(Id::unique("pulse-resource-resize")).unwrap().rect.center();
+        frame(&ctx, &mut app, vec![Event::PointerMoved(at)]);
+        frame(&ctx, &mut app, vec![press(at, true)]);
+        for step in 1..=10 {
+            frame(&ctx, &mut app, vec![Event::PointerMoved(at + Vec2::new(step as f32 * 10.0, 0.0))]);
+        }
+        frame(&ctx, &mut app, vec![press(at + Vec2::new(100.0, 0.0), false)]);
+        assert_eq!(UiSettings::load(&dir).performance_list_width, PERFORMANCE_LIST_WIDTH + 100.0);
+
+        let grid = button(&ctx, "grid");
+        click(&ctx, &mut app, grid);
+        assert!(!UiSettings::load(&dir).cpu_core_grid);
+        let mode = button(&ctx, "mode");
+        click(&ctx, &mut app, mode);
+        assert_eq!(UiSettings::load(&dir).cpu_graph_mode, "cores");
+        click(&ctx, &mut app, grid);
+        assert!(UiSettings::load(&dir).cpu_core_grid);
+        click(&ctx, &mut app, mode);
+        assert_eq!(UiSettings::load(&dir).cpu_graph_mode, "overall");
+        app.shared().shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

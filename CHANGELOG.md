@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.8 - 2027-01-02
+
+- **Smooth graphs.** Settings → General → Appearance has a new **Smooth Graphs** card. The graphs on Performance, Processes and Network latency can now slide continuously, like the packet engine graphs on Network Control, which can be switched off there too. Each page has its own switch. Only Network Control is on to begin with. Smooth graphs run slightly behind live, 1.5 seconds at one reading per second, and stop while the suite is minimized or in the tray.
+- **GPU usage on Processes is right again.** The GPU card's graph kept dropping to zero and back. The GPU row on the Performance page also showed 0% while another device was selected; it now always shows the usage.
+- **Performance: a device list you can resize.** Drag the gap between the list and the graphs to fit long names. Double-click it to go back to the normal width.
+- **Performance: a grid behind individual cores.** A button beside **Run new task** shows or hides the grid, for the cores and for the overall CPU graph.
+- **Performance: a smaller graph view button.** One icon, next to the grid button, now switches between the overall CPU graph and the individual cores.
+- **Drop-down boxes:** the text in the GPU graph selectors, and in the other drop-downs on the System pages, sits in the middle of its box.
+
 ## 0.2.7 - 2027-01-02
 
 - **Five ways to limit bandwidth.** Settings → Network → Network Control has a new **Bandwidth limiting** card. Besides FQ-CoDel you can now choose **FQ-PIE**, **Fair queueing**, **Token bucket** or **Policing**. The choice applies to the global limit and to every per-app limit, and takes effect right away.

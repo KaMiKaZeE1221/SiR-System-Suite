@@ -356,7 +356,7 @@ impl PulseApp {
             });
     }
 
-    fn page_toolbar(&mut self, ui: &mut Ui) {
+    pub(crate) fn page_toolbar(&mut self, ui: &mut Ui) {
         let theme = self.theme.clone();
         let (eyebrow, title, placeholder) = self.page.meta();
         let width = ui.available_width();
@@ -387,6 +387,9 @@ impl PulseApp {
             } else {
                 self.open_system_monitor();
             }
+        }
+        if self.page == Page::Performance && self.performance_resource == "cpu" {
+            self.cpu_graph_buttons(ui, &theme, Pos2::new(temp.left() - 8.0, temp.top()));
         }
         if self.page.is_searchable() {
             let search_width = if self.narrow() { 190.0 } else { 248.0 };

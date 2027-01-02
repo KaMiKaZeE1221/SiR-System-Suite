@@ -1865,6 +1865,7 @@ impl eframe::App for NativeMonitorApp {
         // The other parts keep working while their pages are off screen.
         self.tasks.set_visible(self.part == suite::Part::Tasks && !self.window_hidden, self.window_hidden);
         self.tasks.tick(ctx);
+        self.latency.app.set_out_of_sight(self.window_hidden);
         self.latency.app.tick(ctx);
         self.handle_part_requests(ctx);
         self.write_part_logs();

@@ -13,9 +13,7 @@ use crate::widgets::{self as w, Kind};
 
 /// The graphs run this far behind the readings, which come once a second: the next
 /// reading is then already there and its line slides in instead of popping up.
-const GRAPH_LAG: Duration = Duration::from_millis(1500);
-/// The graphs move a fraction of a pixel per frame at this pace; faster looks the same.
-const GRAPH_FRAME: Duration = Duration::from_millis(33);
+const GRAPH_LAG: Duration = crate::graph::lag(Duration::from_secs(1));
 
 /// Body text in this panel: the chosen text size, but never tiny.
 fn body(theme: &Theme) -> f32 {
@@ -298,7 +296,7 @@ impl PulseApp {
                 marks: Vec::new(),
             },
         ];
-        let smooth = bus::motion::get().enabled;
+        let smooth = self.settings.smooth_network && bus::motion::get().enabled;
         let now = Instant::now();
         let now = if smooth { now.checked_sub(GRAPH_LAG).unwrap_or(now) } else { now };
         let graph_width = (inner - gap * (columns as f32 - 1.0)) / columns as f32;
@@ -331,7 +329,7 @@ impl PulseApp {
         // Keep the graphs sliding between readings, but only while they can be seen.
         let graphs_rect = Rect::from_min_size(Pos2::new(left, top), Vec2::new(inner, graphs_height));
         if self.network_driver.running && self.engine_points.len() > 1 && ui.is_rect_visible(graphs_rect) {
-            ui.ctx().request_repaint_after(if smooth { GRAPH_FRAME } else { Duration::from_millis(500) });
+            ui.ctx().request_repaint_after(if smooth { crate::graph::FRAME } else { Duration::from_millis(500) });
         }
     }
 

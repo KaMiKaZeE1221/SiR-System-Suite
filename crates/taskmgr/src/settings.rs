@@ -176,6 +176,10 @@ pub fn normalize_hex_color(value: &str) -> Option<String> {
     (digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit())).then(|| colour.to_lowercase())
 }
 
+/// The Performance page's device list: its width until the user drags it, and its limits.
+pub const PERFORMANCE_LIST_WIDTH: f32 = 235.0;
+pub const PERFORMANCE_LIST_RANGE: std::ops::RangeInclusive<f32> = 180.0..=560.0;
+
 #[derive(Clone, Debug)]
 pub struct UiSettings {
     pub theme: String,
@@ -191,6 +195,14 @@ pub struct UiSettings {
     pub pause_when_hidden: bool,
     pub always_on_top: bool,
     pub cpu_graph_mode: String,
+    /// The grid behind the CPU graphs, overall and per core.
+    pub cpu_core_grid: bool,
+    /// Width of the Performance page's device list.
+    pub performance_list_width: f32,
+    /// Graphs that slide continuously instead of stepping once per reading.
+    pub smooth_performance: bool,
+    pub smooth_processes: bool,
+    pub smooth_network: bool,
     pub gpu_engine_selections: BTreeMap<String, Vec<String>>,
     pub process_columns: Vec<String>,
     pub history_columns: Vec<String>,
@@ -228,6 +240,11 @@ impl Default for UiSettings {
             pause_when_hidden: true,
             always_on_top: false,
             cpu_graph_mode: "overall".into(),
+            cpu_core_grid: true,
+            performance_list_width: PERFORMANCE_LIST_WIDTH,
+            smooth_performance: false,
+            smooth_processes: false,
+            smooth_network: true,
             gpu_engine_selections: BTreeMap::new(),
             process_columns: strings(Table::Processes.defaults()),
             history_columns: strings(Table::History.defaults()),
@@ -340,6 +357,13 @@ impl UiSettings {
         } else {
             "overall".into()
         };
+        settings.cpu_core_grid = get_bool("cpuCoreGrid").unwrap_or(true);
+        settings.smooth_performance = get_bool("smoothPerformance").unwrap_or(false);
+        settings.smooth_processes = get_bool("smoothProcesses").unwrap_or(false);
+        settings.smooth_network = get_bool("smoothNetwork").unwrap_or(true);
+        if let Some(width) = saved.get("performanceListWidth").and_then(Value::as_f64) {
+            settings.performance_list_width = (width as f32).clamp(*PERFORMANCE_LIST_RANGE.start(), *PERFORMANCE_LIST_RANGE.end());
+        }
         if let Some(Value::Object(map)) = saved.get("gpuEngineSelections") {
             for (index, values) in map {
                 if index.chars().all(|c| c.is_ascii_digit())
@@ -441,6 +465,11 @@ impl UiSettings {
             "pauseWhenHidden": self.pause_when_hidden,
             "alwaysOnTop": self.always_on_top,
             "cpuGraphMode": self.cpu_graph_mode,
+            "cpuCoreGrid": self.cpu_core_grid,
+            "performanceListWidth": self.performance_list_width,
+            "smoothPerformance": self.smooth_performance,
+            "smoothProcesses": self.smooth_processes,
+            "smoothNetwork": self.smooth_network,
             "gpuEngineSelections": self.gpu_engine_selections,
             "processColumns": self.process_columns,
             "historyColumns": self.history_columns,
@@ -609,6 +638,18 @@ mod tests {
         assert_eq!(columns, vec!["name".to_owned(), "cpu".to_owned()]);
         let only_name = normalize_table_columns(Some(&["name".into()]), Table::Details);
         assert_eq!(only_name.len(), 7);
+    }
+
+    #[test]
+    fn graph_settings_round_trip() {
+        let settings = UiSettings::from_value(&json!({}));
+        assert!(settings.cpu_core_grid && settings.smooth_network && !settings.smooth_performance && !settings.smooth_processes);
+        assert_eq!(settings.performance_list_width, PERFORMANCE_LIST_WIDTH);
+        let changed = UiSettings { smooth_performance: true, smooth_network: false, cpu_core_grid: false, performance_list_width: 320.0, ..settings };
+        let back = UiSettings::from_value(&changed.to_value());
+        assert!(back.smooth_performance && !back.smooth_network && !back.cpu_core_grid);
+        assert_eq!(back.performance_list_width, 320.0);
+        assert_eq!(UiSettings::from_value(&json!({ "performanceListWidth": 9000 })).performance_list_width, 560.0);
     }
 
     #[test]

@@ -272,13 +272,11 @@ impl App {
                         y,
                         "set-smooth",
                         "Smooth graphs",
-                        "When enabled, graphs sample every 1s and fill brief gaps with the last known latency so lines stay continuous (applies to main graph, target graphs, and web view).",
+                        "Graphs slide continuously, about 1.5 seconds behind live. Targets are then checked every second, and brief gaps are filled with the last known latency (main graph, target graphs and web view).",
                         s.smooth_graphs,
                     );
                     if clicked {
-                        let next = !s.smooth_graphs;
-                        let interval = if next { 1000 } else { s.interval_ms };
-                        app.push(json!({ "smoothGraphs": next, "intervalMs": interval }));
+                        app.set_smooth_graphs(!s.smooth_graphs);
                     }
                     y += h;
                     {

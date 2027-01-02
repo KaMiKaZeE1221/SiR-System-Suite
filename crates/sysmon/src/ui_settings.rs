@@ -79,6 +79,12 @@ const SECTIONS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "Appearance",
+        "Smooth Graphs",
+        icon::ACTIVITY,
+        "live telemetry performance processes system activity latency connection intelligence network slide scroll chart",
+    ),
+    (
+        "Appearance",
         "On-Screen Overlay",
         icon::PC_DISPLAY_HORIZONTAL,
         "osd hotkey position opacity game display font spacing unit scale line limits category order colors",
@@ -730,6 +736,7 @@ impl NativeMonitorApp {
             "Layout" => self.section_layout(ui, theme),
             "Font Settings" => self.section_fonts(ui, theme),
             "Animations" => self.section_animations(ui, theme),
+            "Smooth Graphs" => self.section_smooth_graphs(ui, theme),
             "On-Screen Overlay" => self.section_overlay(ui, theme),
             "Temperature Unit" => {
                 let options = strings(&[("C", "Celsius (°C)"), ("F", "Fahrenheit (°F)")]);
@@ -1243,6 +1250,37 @@ impl NativeMonitorApp {
         if changed {
             self.mark_dirty();
         }
+    }
+
+    /// One switch per page; each is saved with the part that draws the page.
+    fn section_smooth_graphs(&mut self, ui: &mut Ui, theme: &Theme) {
+        let enabled = self.settings.layout.animations.enabled;
+        let tasks = &mut self.tasks.settings;
+        let mut changed = false;
+        for (label, value) in [
+            ("Performance (Live Telemetry)", &mut tasks.smooth_performance),
+            ("Processes (System Activity)", &mut tasks.smooth_processes),
+            ("Network Control (Connection Intelligence)", &mut tasks.smooth_network),
+        ] {
+            changed |= kit::switch_row_styled(ui, theme, label, value, enabled, CardStyle::Plain);
+        }
+        if changed {
+            self.tasks.save_settings();
+        }
+        let mut latency = self.latency.app.smooth_graphs();
+        if kit::switch_row_styled(ui, theme, "Network latency", &mut latency, enabled, CardStyle::Plain) {
+            self.latency.app.set_smooth_graphs(latency);
+        }
+        note_gap(ui);
+        kit::note(
+            ui,
+            theme,
+            if enabled {
+                "Smooth graphs run slightly behind live (1.5 seconds at one reading per second) and use a little more processor time while their page is open. They stop while SiR is minimized or in the tray. Turning on Network latency also checks its targets every second."
+            } else {
+                "Smooth graphs need interface animations, which are off."
+            },
+        );
     }
 
     fn section_overlay(&mut self, ui: &mut Ui, theme: &Theme) {

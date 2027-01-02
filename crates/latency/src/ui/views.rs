@@ -615,7 +615,7 @@ impl App {
             {
                 let mut sui = cui.new_child(UiBuilder::new().max_rect(spark.expand(2.0)));
                 sui.multiply_opacity(0.95);
-                chart::draw_spark(&sui, spark, history.get(&host.id), &host.color, p.red.alpha(0.75), self.s.graph_window_sec, self.s.smooth_graphs, spark_now);
+                chart::draw_spark(&sui, &host.id, spark, history.get(&host.id), &host.color, p.red.alpha(0.75), self.s.graph_window_sec, self.s.smooth_graphs, spark_now);
             }
 
             // Metrics

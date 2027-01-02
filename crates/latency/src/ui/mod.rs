@@ -182,6 +182,7 @@ pub struct App {
     /// original, they only move when new probe results arrive.
     graph_now: i64,
     graph_rev: u64,
+    out_of_sight: bool,
     chart_visible: HashSet<String>,
     known_hosts: HashSet<String>,
     toasts: Vec<ToastUi>,
@@ -259,6 +260,7 @@ impl App {
             skip_first_panel: false,
             graph_now: 0,
             graph_rev: u64::MAX,
+            out_of_sight: false,
             chart_visible: HashSet::new(),
             known_hosts: HashSet::new(),
             toasts: vec![],
@@ -1122,14 +1124,15 @@ impl App {
     }
 
     /// `aggregate()` from app.js.
-    /// The `now` the chart and sparklines use. Smooth graphs scroll every
-    /// frame; otherwise the time only advances when a probe result lands.
+    /// The `now` the chart and sparklines use. Smooth graphs scroll every frame, a little
+    /// behind the probes so the next result slides in; otherwise (and with animations
+    /// off) the time only advances when a probe result lands.
     pub(super) fn graph_now(&mut self) -> i64 {
         let now = crate::core::now_ms();
-        if self.s.smooth_graphs {
+        if self.sliding_graphs() {
             self.graph_rev = u64::MAX;
-            self.graph_now = now;
-            return now;
+            self.graph_now = now - SMOOTH_LAG_MS;
+            return self.graph_now;
         }
         let rev: u64 = self.core.stats.lock().values().map(|s| s.sent).sum();
         if rev != self.graph_rev {
@@ -1439,12 +1442,13 @@ impl App {
         // Pulse animations run at 15 fps while the window has focus and slow
         // down in the background to keep idle CPU use low.
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
-        let (pulse, smooth) = if focused { (66, 33) } else { (200, 100) };
+        let pulse = if focused { 66 } else { 200 };
         if !self.core.paused() || self.view == View::Overview && self.has_lost_host() {
             next = next.min(Duration::from_millis(pulse));
         }
-        if self.view == View::Overview && self.s.smooth_graphs && self.s.graph_enabled {
-            next = next.min(Duration::from_millis(smooth));
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        if self.view == View::Overview && self.sliding_graphs() && !self.out_of_sight && !minimized {
+            next = next.min(Duration::from_millis(33));
         }
         if now - self.view_born < 0.3 || self.toasts.iter().any(|t| now - t.born < 0.3 || now - t.born > 4.5) {
             next = Duration::ZERO;
@@ -1461,6 +1465,25 @@ impl App {
 }
 
 impl App {
+    fn sliding_graphs(&self) -> bool {
+        self.s.smooth_graphs && bus::motion::get().enabled
+    }
+
+    pub fn smooth_graphs(&self) -> bool {
+        self.s.smooth_graphs
+    }
+
+    /// Smooth graphs need a probe every second, so turning them on sets that too.
+    pub fn set_smooth_graphs(&mut self, on: bool) {
+        let interval = if on { 1000 } else { self.s.interval_ms };
+        self.push(json!({ "smoothGraphs": on, "intervalMs": interval }));
+    }
+
+    /// The suite's window is in the tray: smooth graphs stand still.
+    pub fn set_out_of_sight(&mut self, hidden: bool) {
+        self.out_of_sight = hidden;
+    }
+
     fn has_lost_host(&self) -> bool {
         let stats = self.core.stats.lock();
         self.s.hosts.iter().any(|h| h.enabled && stats.get(&h.id).map(|s| s.sent > 0 && !s.last_ok).unwrap_or(false))
@@ -1594,6 +1617,9 @@ impl App {
 
 /// Centre of the eyebrow line below the top of the suite's page area.
 const EYEBROW_Y: f32 = 34.0;
+/// Smooth graphs run this far behind the probes, which come once a second: the next
+/// result is then already there and its line slides in.
+const SMOOTH_LAG_MS: i64 = 1500;
 
 pub fn lh(size: f32) -> f32 {
     size * 1.45

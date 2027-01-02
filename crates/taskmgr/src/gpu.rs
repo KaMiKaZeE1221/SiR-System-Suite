@@ -66,6 +66,7 @@ pub fn merge(
             metric.power = sensor.power;
             metric.core_clock = sensor.core_clock;
             metric.memory_clock = sensor.memory_clock;
+            metric.utilization = sensor.utilization;
             metric.engines = sensor.engines.clone();
             if metric.used <= 0.0 && sensor.used > 0.0 {
                 metric.used = sensor.used;

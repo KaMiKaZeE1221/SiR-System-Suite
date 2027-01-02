@@ -218,9 +218,10 @@ impl PulseApp {
         let snapshot = self.snapshot.clone();
         let gpu = self.gpu_view(0);
         let memory_percent = snapshot.as_ref().map(|s| if s.memory.total > 0.0 { s.memory.used / s.memory.total * 100.0 } else { 0.0 });
-        let network_max = self.series.network.iter().copied().fold(1024.0, f64::max);
-        let gpu_series = self.series.gpu.get(&0).cloned().unwrap_or_else(|| if snapshot.is_some() { vec![gpu.utilization] } else { Vec::new() });
-        let cards: [(&str, String, String, Color32, Vec<f64>, f64); 3] = [
+        let view = self.graph_view(ui.ctx(), self.settings.smooth_processes);
+        let network_max = w::eased_top(ui.ctx(), "processes-network", self.series.network.peak(1024.0), &view);
+        let gpu_series = self.series.gpu.get(&0).map(|track| track.line(&view)).unwrap_or_else(|| if snapshot.is_some() { vec![(1.0, gpu.utilization)] } else { Vec::new() });
+        let cards: [(&str, String, String, Color32, Vec<(f32, f64)>, f64); 3] = [
             (
                 "CPU",
                 snapshot.as_ref().map(|s| format!("{}%", to_fixed(s.cpu, 0))).unwrap_or_else(|| "—".into()),
@@ -230,7 +231,7 @@ impl PulseApp {
                     .map(|s| format!("{} GHz current clock", to_fixed(s.cpu_clock / 1000.0, 2)))
                     .unwrap_or_else(|| "Clock unavailable".into()),
                 theme.accent,
-                self.series.cpu.clone(),
+                self.series.cpu.line(&view),
                 100.0,
             ),
             (
@@ -241,7 +242,7 @@ impl PulseApp {
                     .map(|s| format!("Used {} · Free {}", format_bytes(s.memory.used), format_bytes(s.memory.free)))
                     .unwrap_or_else(|| "Used — · Free —".into()),
                 theme::PURPLE,
-                self.series.memory.clone(),
+                self.series.memory.line(&view),
                 100.0,
             ),
             (
@@ -286,7 +287,7 @@ impl PulseApp {
                 let up_rect = w::text(&clip, Pos2::new(inner_right, head_center), Align2::RIGHT_CENTER, &up, font(18.0, 700), theme::UPLOAD, card_width / 2.0);
                 w::text(&clip, Pos2::new(up_rect.left() - 13.0, head_center), Align2::RIGHT_CENTER, &down, font(18.0, 700), theme::DOWNLOAD, card_width / 2.0);
                 let chart = Rect::from_min_size(Pos2::new(card.left() + 16.0 - 3.0, card.top() + 15.0 + 24.0 + 27.0), Vec2::new(card_width - 32.0 + 6.0, 40.0));
-                w::chart(&clip, chart, &self.series.network, network_max, theme::BLUE, alpha(theme::BLUE, 0.09), 2.0);
+                w::chart(&clip, chart, &self.series.network.line(&view), network_max, theme::BLUE, alpha(theme::BLUE, 0.09), 2.0);
             }
         }
         ui.add_space(13.0);

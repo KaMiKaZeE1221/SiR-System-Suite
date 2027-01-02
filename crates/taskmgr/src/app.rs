@@ -16,6 +16,7 @@ use crate::model::{
     Service, Snapshot, StaticInfo, TaskManagerReplacement, TrafficItem, User, format_affinity, format_priority,
     friendly_name, network_endpoint, parse_mask, process_identity,
 };
+use crate::graph::{self, Track};
 use crate::network;
 use crate::platform::{self, InstanceGuard};
 use crate::settings::{Behavior, Sort, Table, UiSettings};
@@ -23,7 +24,6 @@ use crate::theme::Theme;
 
 pub const PAGE_SIZE: usize = 20;
 pub const UNLIMITED: usize = usize::MAX;
-const SERIES_LENGTH: usize = 60;
 
 // ---------------------------------------------------------------------------
 // Pages
@@ -181,22 +181,15 @@ type NetworkGroupKey = (u64, String, String);
 
 #[derive(Default)]
 pub struct Series {
-    pub cpu: Vec<f64>,
-    pub cpu_cores: Vec<Vec<f64>>,
-    pub memory: Vec<f64>,
-    pub network: Vec<f64>,
-    pub network_down: Vec<f64>,
-    pub network_up: Vec<f64>,
-    pub disks: HashMap<String, Vec<f64>>,
-    pub gpu: HashMap<usize, Vec<f64>>,
-    pub gpu_engines: HashMap<usize, HashMap<String, Vec<f64>>>,
-}
-
-fn push(series: &mut Vec<f64>, value: f64) {
-    series.push(value);
-    while series.len() > SERIES_LENGTH {
-        series.remove(0);
-    }
+    pub cpu: Track,
+    pub cpu_cores: Vec<Track>,
+    pub memory: Track,
+    pub network: Track,
+    pub network_down: Track,
+    pub network_up: Track,
+    pub disks: HashMap<String, Track>,
+    pub gpu: HashMap<usize, Track>,
+    pub gpu_engines: HashMap<usize, HashMap<String, Track>>,
 }
 
 pub struct ToastItem {
@@ -432,6 +425,8 @@ pub struct PulseApp {
     gpu_refreshing: bool,
     last_gpu_refresh: Option<Instant>,
     native_gpu_engine_names: HashMap<usize, Vec<String>>,
+    /// Windows reports GPU usage itself, so the sensors are only needed for the rest.
+    native_gpu_usage: bool,
     pub gpu_engine_selections: std::collections::BTreeMap<String, Vec<String>>,
 
     pub users: Option<Vec<User>>,
@@ -597,6 +592,7 @@ impl PulseApp {
             gpu_refreshing: false,
             last_gpu_refresh: None,
             native_gpu_engine_names: HashMap::new(),
+            native_gpu_usage: false,
             gpu_engine_selections: settings.gpu_engine_selections.clone(),
             users: None,
             users_loading: false,
@@ -879,7 +875,8 @@ impl PulseApp {
             return false;
         }
         self.refreshing = true;
-        let include_gpu_engines = page == Page::Performance && self.performance_resource.starts_with("gpu-");
+        // The GPU card and the GPU row show usage whichever columns or resource are chosen.
+        let include_gpu_engines = matches!(page, Page::Processes | Page::Performance);
         let columns = |table: Table| self.settings.columns(table).clone();
         let gpu_column = |table: Table| columns(table).iter().any(|id| id == "gpu" || id == "vram");
         let include_process_gpu = (page == Page::Processes && gpu_column(Table::Processes))
@@ -984,6 +981,8 @@ impl PulseApp {
     fn update_series(&mut self, snapshot: &Snapshot) {
         let memory_percent =
             if snapshot.memory.total > 0.0 { snapshot.memory.used / snapshot.memory.total * 100.0 } else { 0.0 };
+        let (now, interval) = (Instant::now(), Duration::from_millis(self.interval));
+        let push = |track: &mut Track, value: f64| track.push(now, value, interval);
         let series = &mut self.series;
         push(&mut series.cpu, snapshot.cpu);
         push(&mut series.memory, memory_percent);
@@ -992,7 +991,7 @@ impl PulseApp {
         push(&mut series.network_up, snapshot.network.sent);
         for (index, value) in snapshot.cpu_cores.iter().enumerate() {
             if series.cpu_cores.len() <= index {
-                series.cpu_cores.resize_with(index + 1, Vec::new);
+                series.cpu_cores.resize_with(index + 1, Track::default);
             }
             push(&mut series.cpu_cores[index], *value);
         }
@@ -1314,7 +1313,7 @@ impl PulseApp {
 
     fn on_gpu_metrics(&mut self, sensors: Vec<GpuMetric>) {
         self.gpu_refreshing = false;
-        let native = if self.page == Page::Performance {
+        let native = if matches!(self.page, Page::Processes | Page::Performance) {
             self.snapshot.as_ref().map(|snapshot| snapshot.gpu_engines.clone()).unwrap_or_default()
         } else {
             Vec::new()
@@ -1340,11 +1339,18 @@ impl PulseApp {
                 let engines = self.native_gpu_engines(index, &adapter.engines, adapter.utilization);
                 metric.utilization = engines.first().map(|engine| engine.value).unwrap_or(adapter.utilization);
                 metric.engines = engines;
+            } else if self.native_gpu_usage
+                && let Some(last) = previous.get(index)
+            {
+                metric.utilization = last.utilization;
+                metric.engines = last.engines.clone();
             }
             metrics.push(metric);
         }
         self.gpu_metrics = metrics;
-        if native.is_empty() {
+        // The sensors join the graph only where Windows has no usage of its own. Mixing the
+        // two made it swing between the real usage and zero.
+        if !self.native_gpu_usage {
             for index in 0..self.static_info.gpu.len() {
                 let gpu = self.gpu_view(index);
                 self.record_gpu_sample(index, &gpu);
@@ -1353,6 +1359,8 @@ impl PulseApp {
     }
 
     fn record_gpu_sample(&mut self, index: usize, metrics: &GpuView) {
+        let (now, interval) = (Instant::now(), Duration::from_millis(self.interval));
+        let push = |track: &mut Track, value: f64| track.push(now, value, interval);
         push(self.series.gpu.entry(index).or_default(), metrics.utilization);
         let engines = self.series.gpu_engines.entry(index).or_default();
         for engine in &metrics.engines {
@@ -1390,6 +1398,7 @@ impl PulseApp {
     }
 
     fn apply_native_gpu_metrics(&mut self, adapters: &[crate::model::GpuAdapterLive]) {
+        self.native_gpu_usage = true;
         for adapter in adapters {
             let index = adapter.index;
             let engines = self.native_gpu_engines(index, &adapter.engines, adapter.utilization);
@@ -1417,6 +1426,16 @@ impl PulseApp {
             };
             self.record_gpu_sample(index, &view);
         }
+    }
+
+    /// How to draw a page's graphs in this frame; also keeps smooth ones moving. Only
+    /// pages on screen call this, so nothing moves while the window is out of sight.
+    pub fn graph_view(&self, ctx: &egui::Context, smooth: bool) -> graph::View {
+        let smooth = smooth && self.interval > 0 && bus::motion::get().enabled;
+        if smooth && !self.document_hidden() {
+            ctx.request_repaint_after(graph::FRAME);
+        }
+        graph::View { smooth, now: Instant::now(), interval: Duration::from_millis(self.interval) }
     }
 
     /// `gpuMetrics(index, gpu)`.
