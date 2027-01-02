@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 770 324" width="770" height="324" role="img" aria-label="The same traffic with a queue and with policing" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>The same traffic with a queue and with policing</title>
+<rect x="0" y="0" width="770" height="324" rx="12" fill="#12151b" />
+<text x="24" y="36" fill="#eef1f6" font-size="16" font-weight="600" text-anchor="start">With a queue</text>
+<rect x="30" y="181.0" width="17" height="39.0" rx="2" fill="#5aa9e6" />
+<rect x="49" y="173.2" width="17" height="46.8" rx="2" fill="#5aa9e6" />
+<rect x="68" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="87" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="106" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="125" y="165.4" width="17" height="54.6" rx="2" fill="#5aa9e6" />
+<rect x="144" y="188.8" width="17" height="31.2" rx="2" fill="#5aa9e6" />
+<rect x="163" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="182" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="201" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="220" y="157.6" width="17" height="62.4" rx="2" fill="#5aa9e6" />
+<rect x="239" y="196.6" width="17" height="23.4" rx="2" fill="#5aa9e6" />
+<rect x="258" y="173.2" width="17" height="46.8" rx="2" fill="#5aa9e6" />
+<rect x="277" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="296" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="315" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="334" y="188.8" width="17" height="31.2" rx="2" fill="#5aa9e6" />
+<rect x="353" y="196.6" width="17" height="23.4" rx="2" fill="#5aa9e6" />
+<path d="M24 142H372" fill="none" stroke="#3ccb7f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6"/>
+<path d="M24 220H372" fill="none" stroke="#39404d" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+<text x="24" y="246" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">What is too much waits and leaves a little later.</text>
+<text x="24" y="266" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">The speed is even.</text>
+<text x="398" y="36" fill="#eef1f6" font-size="16" font-weight="600" text-anchor="start">Policing</text>
+<rect x="404" y="181.0" width="17" height="39.0" rx="2" fill="#5aa9e6" />
+<rect x="423" y="173.2" width="17" height="46.8" rx="2" fill="#5aa9e6" />
+<rect x="442" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="442" y="103.0" width="17" height="37.0" rx="2" fill="#f2706b" />
+<rect x="461" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="461" y="95.2" width="17" height="44.8" rx="2" fill="#f2706b" />
+<rect x="480" y="196.6" width="17" height="23.4" rx="2" fill="#5aa9e6" />
+<rect x="499" y="196.6" width="17" height="23.4" rx="2" fill="#5aa9e6" />
+<rect x="518" y="188.8" width="17" height="31.2" rx="2" fill="#5aa9e6" />
+<rect x="537" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="537" y="103.0" width="17" height="37.0" rx="2" fill="#f2706b" />
+<rect x="556" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="556" y="87.4" width="17" height="52.6" rx="2" fill="#f2706b" />
+<rect x="575" y="188.8" width="17" height="31.2" rx="2" fill="#5aa9e6" />
+<rect x="594" y="204.4" width="17" height="15.6" rx="2" fill="#5aa9e6" />
+<rect x="613" y="196.6" width="17" height="23.4" rx="2" fill="#5aa9e6" />
+<rect x="632" y="173.2" width="17" height="46.8" rx="2" fill="#5aa9e6" />
+<rect x="651" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="651" y="110.8" width="17" height="29.2" rx="2" fill="#f2706b" />
+<rect x="670" y="142.0" width="17" height="78.0" rx="2" fill="#5aa9e6" />
+<rect x="670" y="103.0" width="17" height="37.0" rx="2" fill="#f2706b" />
+<rect x="689" y="196.6" width="17" height="23.4" rx="2" fill="#5aa9e6" />
+<rect x="708" y="204.4" width="17" height="15.6" rx="2" fill="#5aa9e6" />
+<rect x="727" y="196.6" width="17" height="23.4" rx="2" fill="#5aa9e6" />
+<path d="M398 142H746" fill="none" stroke="#3ccb7f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6"/>
+<path d="M398 220H746" fill="none" stroke="#39404d" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+<text x="398" y="246" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">What is too much is dropped.</text>
+<text x="398" y="266" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">Nothing waits, but the speed swings.</text>
+<path d="M24 300H48" fill="none" stroke="#3ccb7f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6"/>
+<text x="56" y="305" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">Limit</text>
+<rect x="112" y="292" width="16" height="16" rx="2" fill="#5aa9e6" />
+<text x="136" y="305" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">Sent</text>
+<rect x="186" y="292" width="16" height="16" rx="2" fill="#f2706b" />
+<text x="210" y="305" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">Dropped</text>
+<text x="746" y="305" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="end">Illustration, not a measurement.</text>
+</svg>

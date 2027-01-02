@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 770 370" width="770" height="370" role="img" aria-label="CoDel: delay rises above the target, and after the reaction time single packets are dropped" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>CoDel: delay rises above the target, and after the reaction time single packets are dropped</title>
+<rect x="0" y="0" width="770" height="370" rx="12" fill="#12151b" />
+<path d="M50 60V270H720" fill="none" stroke="#39404d" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+<text x="50" y="48" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">Waiting time</text>
+<text x="720" y="294" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="end">Time</text>
+<path d="M50 220H720" fill="none" stroke="#3ccb7f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="7 6"/>
+<text x="720" y="210" fill="#3ccb7f" font-size="14" font-weight="400" text-anchor="end">Delay target</text>
+<path d="M50 262L110 250L160 220L220 150L290 104L350 92L450 108L521 132L579 168L640 216L690 236L720 240" fill="none" stroke="#f0a35e" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M160 286V298H350V286" fill="none" stroke="#a9b2c0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" />
+<text x="255" y="318" fill="#eef1f6" font-size="14" font-weight="400" text-anchor="middle">Reaction time</text>
+<path d="M344 86L356 98M356 86L344 98" fill="none" stroke="#f2706b" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M444 102L456 114M456 102L444 114" fill="none" stroke="#f2706b" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M515 126L527 138M527 126L515 138" fill="none" stroke="#f2706b" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M573 162L585 174M585 162L573 174" fill="none" stroke="#f2706b" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+<text x="364" y="74" fill="#f2706b" font-size="14" font-weight="400" text-anchor="start">A packet is dropped, and then more, closer together</text>
+<text x="50" y="350" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="start">Illustration, not a measurement.</text>
+</svg>

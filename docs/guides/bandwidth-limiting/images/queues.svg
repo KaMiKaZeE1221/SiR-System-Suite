@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 770 386" width="770" height="386" role="img" aria-label="One shared queue compared with a queue for each connection" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>One shared queue compared with a queue for each connection</title>
+<rect x="0" y="0" width="770" height="386" rx="12" fill="#12151b" />
+<rect x="30" y="24" width="22" height="16" rx="4" fill="#5aa9e6" />
+<text x="60" y="37" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">Download</text>
+<rect x="150" y="24" width="14" height="16" rx="4" fill="#3ccb7f" />
+<text x="172" y="37" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">Game</text>
+<text x="30" y="82" fill="#eef1f6" font-size="16" font-weight="600" text-anchor="start">One shared queue (token bucket)</text>
+<rect x="30" y="96" width="600" height="50" rx="8" fill="#1b1f27" />
+<rect x="44" y="112" width="16" height="18" rx="4" fill="#3ccb7f" />
+<rect x="66" y="108" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="116" y="108" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="166" y="108" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="216" y="108" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="266" y="108" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="316" y="108" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="366" y="108" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="416" y="108" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="466" y="108" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="516" y="108" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="566" y="108" width="44" height="26" rx="4" fill="#5aa9e6" />
+<path d="M640 121H687M680 115L688 121L680 127" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+<text x="700" y="126" fill="#eef1f6" font-size="15" font-weight="600" text-anchor="start">Limit</text>
+<text x="30" y="170" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">The game packet on the left has to wait for the whole download in front of it.</text>
+<text x="30" y="222" fill="#eef1f6" font-size="16" font-weight="600" text-anchor="start">A queue for each connection, taking turns (FQ-CoDel, FQ-PIE, fair queueing)</text>
+<rect x="30" y="236" width="540" height="46" rx="8" fill="#1b1f27" />
+<rect x="30" y="292" width="540" height="46" rx="8" fill="#1b1f27" />
+<rect x="270" y="246" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="320" y="246" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="370" y="246" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="420" y="246" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="470" y="246" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="520" y="246" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="548" y="306" width="16" height="18" rx="4" fill="#3ccb7f" />
+<path d="M570 259H600V287" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M570 315H600V287" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M600 287H687M680 281L688 287L680 293" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+<text x="700" y="292" fill="#eef1f6" font-size="15" font-weight="600" text-anchor="start">Limit</text>
+<text x="30" y="364" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">The game packet goes out on its next turn, however long the download’s queue is.</text>
+</svg>

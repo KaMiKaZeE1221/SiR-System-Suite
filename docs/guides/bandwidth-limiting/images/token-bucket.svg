@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 770 398" width="770" height="398" role="img" aria-label="Token bucket: tokens arrive at the speed of the limit and packets use them to leave" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>Token bucket: tokens arrive at the speed of the limit and packets use them to leave</title>
+<rect x="0" y="0" width="770" height="398" rx="12" fill="#12151b" />
+<text x="385" y="38" fill="#eef1f6" font-size="15" font-weight="400" text-anchor="middle">Tokens arrive at the speed of the limit</text>
+<circle cx="385" cy="58" r="6" fill="#f0a35e"/>
+<circle cx="385" cy="78" r="6" fill="#f0a35e"/>
+<circle cx="385" cy="98" r="6" fill="#f0a35e"/>
+<path d="M310 116V236Q310 250 324 250H446Q460 250 460 236V116" fill="none" stroke="#a9b2c0" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M484 126V250M478 126H490M478 250H490" fill="none" stroke="#39404d" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+<text x="500" y="186" fill="#eef1f6" font-size="15" font-weight="600" text-anchor="start">Burst size:</text>
+<text x="500" y="207" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">the most it can hold</text>
+<circle cx="327" cy="236" r="6.5" fill="#f0a35e"/>
+<circle cx="346.4" cy="236" r="6.5" fill="#f0a35e"/>
+<circle cx="365.8" cy="236" r="6.5" fill="#f0a35e"/>
+<circle cx="385.2" cy="236" r="6.5" fill="#f0a35e"/>
+<circle cx="404.6" cy="236" r="6.5" fill="#f0a35e"/>
+<circle cx="424" cy="236" r="6.5" fill="#f0a35e"/>
+<circle cx="443.4" cy="236" r="6.5" fill="#f0a35e"/>
+<circle cx="327" cy="217" r="6.5" fill="#f0a35e"/>
+<circle cx="346.4" cy="217" r="6.5" fill="#f0a35e"/>
+<circle cx="365.8" cy="217" r="6.5" fill="#f0a35e"/>
+<circle cx="385.2" cy="217" r="6.5" fill="#f0a35e"/>
+<circle cx="404.6" cy="217" r="6.5" fill="#f0a35e"/>
+<circle cx="424" cy="217" r="6.5" fill="#f0a35e"/>
+<circle cx="443.4" cy="217" r="6.5" fill="#f0a35e"/>
+<circle cx="327" cy="198" r="6.5" fill="#f0a35e"/>
+<circle cx="346.4" cy="198" r="6.5" fill="#f0a35e"/>
+<circle cx="365.8" cy="198" r="6.5" fill="#f0a35e"/>
+<circle cx="385.2" cy="198" r="6.5" fill="#f0a35e"/>
+<circle cx="404.6" cy="198" r="6.5" fill="#f0a35e"/>
+<circle cx="424" cy="198" r="6.5" fill="#f0a35e"/>
+<circle cx="443.4" cy="198" r="6.5" fill="#f0a35e"/>
+<path d="M385 256V293M379 286L385 294L391 286" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+<rect x="40" y="300" width="270" height="50" rx="8" fill="#1b1f27" />
+<rect x="54" y="312" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="104" y="312" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="154" y="312" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="204" y="312" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="254" y="312" width="44" height="26" rx="4" fill="#5aa9e6" />
+<path d="M314 325H353M346 319L354 325L346 331" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+<circle cx="385" cy="325" r="24" fill="none" stroke="#f0a35e" stroke-width="2.5"/>
+<path d="M375 325L383 333L396 317" fill="none" stroke="#f0a35e" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M414 325H467M460 319L468 325L460 331" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+<rect x="484" y="312" width="44" height="26" rx="4" fill="#5aa9e6" />
+<rect x="568" y="312" width="44" height="26" rx="4" fill="#5aa9e6" />
+<path d="M624 325H677M670 319L678 325L670 331" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+<text x="40" y="376" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">Packets wait here while the bucket is empty</text>
+<text x="484" y="376" fill="#a9b2c0" font-size="14" font-weight="400" text-anchor="start">Each packet uses up tokens</text>
+</svg>
