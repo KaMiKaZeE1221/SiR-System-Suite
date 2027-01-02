@@ -8,6 +8,7 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
+use minhook::MinHook;
 use framecap::{API_D3D9, API_DXGI, API_OPENGL, API_VULKAN, wide};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
@@ -197,15 +198,15 @@ fn detour(target: usize, hook: usize, slot: &AtomicUsize) -> bool {
         return false;
     }
     unsafe {
-        let Ok(detour) = retour::RawDetour::new(target as *const (), hook as *const ()) else { return false };
+        // Hooks stay for the life of the process.
+        let Ok(trampoline) = MinHook::create_hook(target as *mut c_void, hook as *mut c_void) else { return false };
         // The trampoline must be known before the first call reaches the hook.
-        slot.store(detour.trampoline() as *const () as usize, Ordering::Release);
-        if detour.enable().is_err() {
+        slot.store(trampoline as usize, Ordering::Release);
+        if MinHook::enable_hook(target as *mut c_void).is_err() {
             slot.store(0, Ordering::Release);
+            let _ = MinHook::remove_hook(target as *mut c_void);
             return false;
         }
-        // Hooks stay for the life of the process (dropping would unhook).
-        std::mem::forget(detour);
         if let Ok(mut patches) = PATCHES.lock() {
             patches.push(Patch { target, ours: std::ptr::read_volatile(target as *const [u8; 5]), theirs: None, reasserted: 0 });
         }

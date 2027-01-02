@@ -2,6 +2,7 @@
 //! `app.js` (refresh loop, series, grouping, history, icons, modals and actions).
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -173,6 +174,10 @@ pub struct NetworkGroup {
     pub network: f64,
     pub policies: Vec<NetworkPolicy>,
 }
+
+/// The applications in display order, and how many are apps and background processes.
+pub type NetworkGroups = (Vec<NetworkGroup>, usize, usize);
+type NetworkGroupKey = (u64, String, String);
 
 #[derive(Default)]
 pub struct Series {
@@ -348,7 +353,6 @@ pub enum Event {
         snapshot: Option<Snapshot>,
     },
     DriverStatus(DriverStatus),
-    EngineSample(Option<serde_json::Value>),
     GlobalLimitApplied(Result<GlobalLimit, String>),
     EngineAutostart(Result<(DriverStatus, bool), String>),
     NetworkEnabled { with_driver: bool, result: Result<Option<DriverStatus>, String> },
@@ -357,7 +361,7 @@ pub enum Event {
     PoliciesApplied { count: usize, result: Result<Vec<NetworkPolicy>, String> },
     PoliciesRemoved { paths: Vec<String>, result: Result<(), String> },
     ConnectionClosed(Result<(), String>),
-    AqmChanged { label: String, driver: DriverStatus },
+    ShapingChanged { done: Option<String>, driver: DriverStatus },
     Behavior { replacement: TaskManagerReplacement },
     TaskManagerSet(Result<TaskManagerReplacement, TaskManagerReplacement>, String, bool),
     UpdateChecked { result: Result<Option<crate::updater::UpdateInfo>, String>, manual: bool },
@@ -454,8 +458,14 @@ pub struct PulseApp {
     pub global_limit_modal: Option<GlobalLimitModal>,
     pub engine_points: std::collections::VecDeque<EnginePoint>,
     engine_reading: Option<(Instant, DriverStatus)>,
-    engine_sampled_at: Option<Instant>,
-    engine_sampling: bool,
+    engine_sampler: crate::engine_sampler::EngineSampler,
+    /// Inside the suite: the whole window is in the tray.
+    suite_hidden: bool,
+    /// Counts up whenever anything the connection list shows may have changed.
+    network_revision: u64,
+    network_group_cache: std::cell::RefCell<Option<(NetworkGroupKey, Rc<NetworkGroups>)>>,
+    /// The engine setting being typed: its name and text.
+    pub shaping_edit: Option<(&'static str, String)>,
     pub network_toggle_busy: bool,
     pub closing_connection: Option<usize>,
 
@@ -611,8 +621,11 @@ impl PulseApp {
             global_limit_modal: None,
             engine_points: std::collections::VecDeque::new(),
             engine_reading: None,
-            engine_sampled_at: None,
-            engine_sampling: false,
+            engine_sampler: Default::default(),
+            suite_hidden: false,
+            network_revision: 0,
+            network_group_cache: Default::default(),
+            shaping_edit: None,
             network_toggle_busy: false,
             closing_connection: None,
             task_manager: TaskManagerReplacement {
@@ -714,7 +727,7 @@ impl PulseApp {
         self.settings.process_filter = self.process_filter.clone();
         self.settings.network_sort = Sort::new(&self.network_sort, if self.network_sort == "name" { 1 } else { -1 });
         self.settings.save(&self.shared().config_dir);
-        self.shared().set_network_flags(self.settings.network_tools_enabled, &self.settings.network_aqm_profile);
+        self.shared().set_network_flags(self.settings.network_tools_enabled, self.settings.network_shaping.command());
         self.theme = Theme::from_settings(&self.settings);
     }
 
@@ -830,7 +843,9 @@ impl PulseApp {
     }
 
     /// Inside the suite: the shell shows or hides this part's pages.
-    pub fn set_visible(&mut self, visible: bool) {
+    /// `window_hidden` is true while the suite's whole window is in the tray.
+    pub fn set_visible(&mut self, visible: bool, window_hidden: bool) {
+        self.suite_hidden = window_hidden;
         if self.visible == visible {
             return;
         }
@@ -1477,32 +1492,25 @@ impl PulseApp {
         self.backend.spawn(|shared| Event::DriverStatus(network::driver_status(shared)));
     }
 
-    /// Reads the engine once a second while its graphs are on screen.
+    /// Keeps the engine's graphs supplied whatever page is open. They pause only while
+    /// the window is minimized or in the tray.
     fn drive_engine_samples(&mut self, ctx: &egui::Context) {
-        if self.page != Page::Network || self.document_hidden() || !self.settings.network_tools_enabled || !self.network_driver.running {
-            return;
+        let out_of_sight = self.window_hidden || self.minimized || self.suite_hidden;
+        let active = !out_of_sight && self.settings.network_tools_enabled && self.network_driver.running;
+        self.engine_sampler.set_active(active);
+        for (at, sample) in self.engine_sampler.take() {
+            self.on_engine_sample(at, &sample);
         }
-        let wait = self.engine_sampled_at.map_or(Duration::ZERO, |at| Duration::from_secs(1).saturating_sub(at.elapsed()));
-        if wait.is_zero() {
-            if !self.engine_sampling {
-                self.engine_sampling = true;
-                self.engine_sampled_at = Some(Instant::now());
-                self.backend.spawn(|_| Event::EngineSample(network::engine_sample()));
-            }
+        if active && self.page == Page::Network && self.visible {
             ctx.request_repaint_after(Duration::from_secs(1));
-        } else {
-            ctx.request_repaint_after(wait);
         }
     }
 
-    fn on_engine_sample(&mut self, sample: Option<serde_json::Value>) {
-        self.engine_sampling = false;
-        let Some(sample) = sample else { return };
-        network::apply_runtime(&mut self.network_driver, &sample);
-        let now = Instant::now();
+    fn on_engine_sample(&mut self, now: Instant, sample: &serde_json::Value) {
+        network::apply_runtime(&mut self.network_driver, sample);
         if let Some((at, previous)) = &self.engine_reading {
             let elapsed = now.duration_since(*at);
-            // A longer pause (another page was open) is a gap, not one long second.
+            // A longer pause (the window was minimized) is a gap, not one long second.
             if elapsed < Duration::from_secs(5)
                 && let Some(point) = engine_point(previous, &self.network_driver, now, elapsed.as_secs_f64())
             {
@@ -1565,7 +1573,22 @@ impl PulseApp {
     }
 
     /// The grouping half of `renderNetworkConnections`.
-    pub fn network_groups(&self) -> (Vec<NetworkGroup>, usize, usize) {
+    ///
+    /// The page redraws many times a second while its graphs move, so the list is
+    /// only put together again when something in it has changed.
+    pub fn network_groups(&self) -> Rc<NetworkGroups> {
+        let key = (self.network_revision, self.search.clone(), self.network_sort.clone());
+        if let Some((cached, groups)) = &*self.network_group_cache.borrow()
+            && *cached == key
+        {
+            return Rc::clone(groups);
+        }
+        let groups = Rc::new(self.build_network_groups());
+        *self.network_group_cache.borrow_mut() = Some((key, Rc::clone(&groups)));
+        groups
+    }
+
+    fn build_network_groups(&self) -> NetworkGroups {
         let query = self.search.to_lowercase();
         let policy_map: HashMap<String, &NetworkPolicy> =
             self.network_policies.iter().map(|policy| (policy.path.to_lowercase(), policy)).collect();
@@ -2017,12 +2040,18 @@ impl PulseApp {
         }
     }
 
-    pub fn set_aqm_profile(&mut self, value: String, label: String) {
-        self.settings.network_aqm_profile = value;
+    /// Changes the limiting type or its settings and hands them to the running engine.
+    /// `done` is shown once that has happened.
+    pub fn change_shaping(&mut self, change: impl FnOnce(&mut crate::shaping::Shaping), done: Option<String>) {
+        let before = self.settings.network_shaping.clone();
+        change(&mut self.settings.network_shaping);
+        if self.settings.network_shaping == before {
+            return;
+        }
         self.save_settings();
         self.backend.spawn(move |shared| {
             network::sync_engine_config(shared);
-            Event::AqmChanged { label, driver: network::driver_status(shared) }
+            Event::ShapingChanged { done, driver: network::driver_status(shared) }
         });
     }
 
@@ -2086,6 +2115,7 @@ impl PulseApp {
     // -- events -----------------------------------------------------------------
 
     fn handle_event(&mut self, ctx: &egui::Context, event: Event) {
+        self.network_revision += 1;
         match event {
             Event::Snapshot { page, scheduled, result } => self.on_snapshot(page, scheduled, result),
             Event::StaticInfo { info, attempt } => {
@@ -2187,7 +2217,6 @@ impl PulseApp {
                 }
             }
             Event::DriverStatus(status) => self.network_driver = status,
-            Event::EngineSample(sample) => self.on_engine_sample(sample),
             Event::GlobalLimitApplied(result) => {
                 self.global_limit_busy = false;
                 match result {
@@ -2301,9 +2330,11 @@ impl PulseApp {
                     Err(error) => self.toast(error, true),
                 }
             }
-            Event::AqmChanged { label, driver } => {
+            Event::ShapingChanged { done, driver } => {
                 self.network_driver = driver;
-                self.toast(format!("Packet queue profile changed to {label}"), false);
+                if let Some(done) = done {
+                    self.toast(done, false);
+                }
             }
             Event::Behavior { replacement } => {
                 self.task_manager = replacement;

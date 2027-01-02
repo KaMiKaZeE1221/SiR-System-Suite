@@ -5,6 +5,7 @@ use eframe::egui::{self, Align2, Color32, CursorIcon, Id, Pos2, Rect, Sense, Str
 use crate::app::{PAGE_SIZE, PulseApp};
 use crate::model::process_initial;
 use crate::settings::FONT_STEPS;
+use crate::shaping::{self, PROFILES, Param};
 use crate::theme::{self, Theme, alpha, font, hex, mono};
 use crate::ui_tables::{pagination, panel, title_row};
 use crate::widgets::{self as w, FieldStyle, Kind};
@@ -13,6 +14,17 @@ const BACKGROUND_PRESETS: [(&str, &str); 5] =
     [("#090b0e", "Graphite"), ("#07111b", "Midnight"), ("#0d0a16", "Plum"), ("#07130f", "Forest"), ("#15100a", "Umber")];
 const ACCENT_PRESETS: [(&str, &str); 4] = [("#6fe4b5", "Mint"), ("#5db5ff", "Blue"), ("#b69cff", "Violet"), ("#ff9e78", "Coral")];
 
+/// The card that goes with Network Control.
+const SHAPING_CARD: &str = "Bandwidth limiting";
+
+fn number_field_width(painter: &egui::Painter, size: f32) -> f32 {
+    w::text_width(painter, "65536", mono(size)) + 22.0
+}
+
+fn number_unit_width(painter: &egui::Painter, size: f32) -> f32 {
+    w::text_width(painter, "bytes", font(size, 400))
+}
+
 /// One `.setting-row` control.
 enum Control {
     Theme,
@@ -20,6 +32,7 @@ enum Control {
     Select { key: &'static str, options: Vec<(String, String)>, current: String, enabled: bool },
     Switch { key: &'static str, on: bool, enabled: bool },
     Button { key: &'static str, label: &'static str, primary: bool },
+    Number { param: &'static Param, value: u32 },
 }
 
 struct Row {
@@ -27,6 +40,9 @@ struct Row {
     description: String,
     control: Control,
 }
+
+/// More about a setting: shown when pointing at it, with a page to read on.
+type Help = (&'static str, &'static str);
 
 struct Card {
     title: &'static str,
@@ -44,6 +60,7 @@ enum Action {
     Select(&'static str, String),
     Switch(&'static str, bool),
     Button(&'static str),
+    Number(&'static str, u32),
 }
 
 fn size_options() -> Vec<(String, String)> {
@@ -353,15 +370,6 @@ impl PulseApp {
                         control: Control::Switch { key: "networkStartEngineOnLaunch", on: s.network_start_engine_on_launch, enabled: s.network_tools_enabled },
                     },
                     Row {
-                        title: "Queue profile",
-                        description: "Balance latency, throughput, and buffering for capped applications".into(),
-                        control: select(
-                            "networkAqmProfile",
-                            owned(&[("latency", "Low latency"), ("balanced", "Balanced"), ("throughput", "Maximum throughput")]),
-                            &s.network_aqm_profile,
-                        ),
-                    },
-                    Row {
                         title: "Connection refresh",
                         description: "How often endpoints and packet-engine statistics are refreshed".into(),
                         control: select(
@@ -375,6 +383,7 @@ impl PulseApp {
                     "Bandwidth-only policy changes are sent directly to the running packet engine without another administrator prompt. Firewall blocking or Windows QoS changes still require Windows approval.",
                 ),
             },
+            self.shaping_card(),
         ];
         if bus::embedded() {
             // Inside SiR System Suite the window, tray, start-up, update and theme
@@ -397,6 +406,60 @@ impl PulseApp {
         cards
     }
 
+    /// The limiting type and every setting it has.
+    fn shaping_card(&self) -> Card {
+        let shaping = &self.settings.network_shaping;
+        let kind = shaping.kind();
+        let profile = shaping.profile();
+        let mut profiles = owned(&PROFILES);
+        if profile == "custom" {
+            profiles.push(("custom".into(), "Custom".into()));
+        }
+        let mut rows = vec![
+            Row {
+                title: "Limiting type",
+                description: kind.summary.into(),
+                control: Control::Select {
+                    key: "shapingType",
+                    options: shaping::KINDS.iter().map(|kind| (kind.key.to_owned(), kind.title.to_owned())).collect(),
+                    current: kind.key.into(),
+                    enabled: true,
+                },
+            },
+            Row {
+                title: "Profile",
+                description: "A ready-made set of the values below. Changing any of them makes it your own".into(),
+                control: Control::Select { key: "shapingProfile", options: profiles, current: profile.into(), enabled: true },
+            },
+        ];
+        rows.extend(kind.params.iter().map(|param| Row {
+            title: param.title,
+            description: param.summary.into(),
+            control: if param.is_switch() {
+                Control::Switch { key: param.key, on: shaping.value(param) != 0, enabled: true }
+            } else {
+                Control::Number { param, value: shaping.value(param) }
+            },
+        }));
+        Card {
+            title: SHAPING_CARD,
+            description: "How traffic is held to a limit. Applies to the global limit and to every app with its own.",
+            rows,
+            footnote: Some("Changes take effect right away, and each type remembers its own values. Point at a setting to see what it does."),
+        }
+    }
+
+    fn row_help(&self, row: &Row) -> Option<Help> {
+        let kind = self.settings.network_shaping.kind();
+        match &row.control {
+            Control::Select { key: "shapingType", .. } => Some((kind.help, kind.url)),
+            Control::Select { key: "shapingProfile", .. } => Some((shaping::PROFILES_HELP, shaping::PROFILES_GUIDE)),
+            Control::Number { param, .. } => Some((param.help, param.url)),
+            Control::Switch { key, .. } => kind.params.iter().find(|param| param.key == *key).map(|param| (param.help, param.url)),
+            _ => None,
+        }
+    }
+
     /// Width the control of a row takes on the right.
     fn control_size(&self, painter: &egui::Painter, control: &Control) -> Vec2 {
         let theme = &self.theme;
@@ -417,6 +480,10 @@ impl PulseApp {
                 Vec2::new(widest + 16.0 + 22.0, 34.0_f32.max(f * 1.25 + 12.0))
             }
             Control::Switch { .. } => Vec2::new(34.0, 18.0),
+            Control::Number { .. } => {
+                let height = 34.0_f32.max(f * 1.25 + 12.0);
+                Vec2::new(number_unit_width(painter, f) + number_field_width(painter, f) + height * 2.0 + 12.0, height)
+            }
             Control::Button { label, primary, .. } => {
                 if self.narrow() && !*primary { Vec2::ZERO } else { Vec2::new(w::button_width(painter, label, f), w::button_height(f)) }
             }
@@ -457,7 +524,8 @@ impl PulseApp {
         let embedded_tab = if bus::embedded() { self.settings_tab.clone() } else { None };
         if let Some(tab) = &embedded_tab {
             // The suite's tab bar shows one card at a time.
-            cards.retain(|card| card.title == tab.as_str());
+            // The limiting card belongs with Network Control.
+            cards.retain(|card| card.title == tab.as_str() || (tab == "Network Control" && card.title == SHAPING_CARD));
         }
         let columns = if self.narrow() || embedded_tab.is_some() { 1 } else { 2 };
         // Inside the suite the card fills the space beside the settings tab list.
@@ -544,10 +612,35 @@ impl PulseApp {
         w::paragraph(&mut child, row.title, font(theme.overall, 700), theme.text, text_width, theme.overall * 1.25);
         w::paragraph(&mut child, &row.description, font(theme.secondary, 400), theme.muted, text_width, theme.secondary * 1.25);
         let control = Rect::from_min_size(Pos2::new(rect.right() - control_size.x, rect.center().y - control_size.y / 2.0), control_size);
+        let help = self.row_help(row);
         // The whole `<label class="setting-row">` toggles its switch.
         let label_click = matches!(row.control, Control::Switch { enabled: true, .. })
             && ui.interact(rect, Id::unique(("pulse-setting-row", row.title)), Sense::click()).clicked();
+        if let Some((tip, url)) = help {
+            let text = Rect::from_min_size(Pos2::new(rect.left(), top), Vec2::new(text_width, block));
+            ui.interact(text, Id::unique(("pulse-setting-help", row.title)), Sense::hover()).on_hover_text(tip);
+            // "Learn more" follows the title, or goes without where there is no room.
+            let size = theme.secondary;
+            let x = rect.left() + w::text_width(&painter, row.title, font(theme.overall, 700)) + 12.0;
+            let width = w::text_width(&painter, "Learn more", font(size, 400));
+            if x + width <= text.right() {
+                let center = top + theme.overall * 0.625;
+                let link = Rect::from_min_max(Pos2::new(x, center - size * 0.625 - 2.0), Pos2::new(x + width, center + size * 0.625 + 2.0));
+                let response = ui
+                    .interact(link, Id::unique(("pulse-setting-link", row.title)), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Opens the SiR guide in your browser");
+                w::text(&painter, link.left_center(), Align2::LEFT_CENTER, "Learn more", font(size, 400), theme.accent, width + 1.0);
+                if response.hovered() {
+                    w::hline(&painter, link.left(), link.right(), link.bottom() - 1.0, theme.accent);
+                }
+                if response.clicked() {
+                    crate::platform::open_external(url);
+                }
+            }
+        }
         match &row.control {
+            Control::Number { param, value } => self.number_control(ui, theme, control, param, *value, actions),
             Control::Theme => {
                 let mut x = control.left();
                 for (key, label) in [("dark", "Dark"), ("light", "Light")] {
@@ -588,6 +681,54 @@ impl PulseApp {
                 }
             }
         }
+    }
+
+    /// A number with − and + beside it and its unit behind it. Typing counts once the
+    /// field is left or Enter is pressed.
+    fn number_control(&mut self, ui: &mut Ui, theme: &Theme, rect: Rect, param: &'static Param, value: u32, actions: &mut Vec<Action>) {
+        let painter = ui.painter().clone();
+        let f = theme.overall;
+        let side = rect.height();
+        let minus = Rect::from_min_size(rect.min, Vec2::splat(side));
+        let field = Rect::from_min_size(Pos2::new(minus.right() + 3.0, rect.top()), Vec2::new(number_field_width(&painter, f), side));
+        let plus = Rect::from_min_size(Pos2::new(field.right() + 3.0, rect.top()), Vec2::splat(side));
+        w::text(&painter, Pos2::new(plus.right() + 6.0, rect.center().y), Align2::LEFT_CENTER, param.unit, font(f, 400), theme.muted, rect.right() - plus.right());
+        for (button, up) in [(minus, false), (plus, true)] {
+            let enabled = if up { value < param.max } else { value > param.min };
+            let response = ui.interact(button, Id::unique(("pulse-number-step", param.key, up)), if enabled { Sense::click() } else { Sense::hover() });
+            let border = if enabled && response.hovered() { theme.accent } else { theme.border };
+            painter.rect(button, 6.0, theme.surface2, Stroke::new(1.0, border), StrokeKind::Inside);
+            let stroke = Stroke::new(1.5, if enabled { theme.text } else { theme.border_strong });
+            let center = button.center();
+            painter.line_segment([center - Vec2::new(4.5, 0.0), center + Vec2::new(4.5, 0.0)], stroke);
+            if up {
+                painter.line_segment([center - Vec2::new(0.0, 4.5), center + Vec2::new(0.0, 4.5)], stroke);
+            }
+            if response.clicked() {
+                self.shaping_edit = None;
+                let next = if up { value.saturating_add(param.step) } else { value.saturating_sub(param.step) };
+                actions.push(Action::Number(param.key, next.clamp(param.min, param.max)));
+            }
+            response.on_hover_cursor(if enabled { CursorIcon::PointingHand } else { CursorIcon::Default });
+        }
+        let mut text = match &self.shaping_edit {
+            Some((key, text)) if *key == param.key => text.clone(),
+            _ => value.to_string(),
+        };
+        let style = FieldStyle { fill: theme.surface2, border: theme.border, radius: 6.0, padding: 8.0, font_size: f };
+        let response = w::text_input(ui, theme, Id::unique(("pulse-number", param.key)), &mut text, "", field, style, mono(f), true, true);
+        text.retain(|c| c.is_ascii_digit());
+        text.truncate(6);
+        if response.lost_focus() {
+            self.shaping_edit = None;
+            let cancelled = ui.input(|input| input.key_pressed(egui::Key::Escape));
+            if let (false, Ok(typed)) = (cancelled, text.parse::<u32>()) {
+                actions.push(Action::Number(param.key, typed.clamp(param.min, param.max)));
+            }
+        } else if response.has_focus() {
+            self.shaping_edit = Some((param.key, text));
+        }
+        response.on_hover_text(format!("{} to {} {}", param.min, param.max, param.unit));
     }
 
     fn colour_control(&mut self, ui: &mut Ui, theme: &Theme, rect: Rect, background: bool, actions: &mut Vec<Action>) {
@@ -710,14 +851,15 @@ impl PulseApp {
                         self.save_settings();
                         self.schedule_refresh();
                     }
-                    "networkAqmProfile" => {
-                        let label = match value.as_str() {
-                            "latency" => "Low latency",
-                            "throughput" => "Maximum throughput",
-                            _ => "Balanced",
-                        }
-                        .to_owned();
-                        self.set_aqm_profile(value, label);
+                    "shapingType" => {
+                        let title = shaping::kind(&value).title;
+                        self.shaping_edit = None;
+                        self.change_shaping(|shaping| shaping.set_kind(&value), Some(format!("Limiting type changed to {title}")));
+                    }
+                    "shapingProfile" => {
+                        let title = PROFILES.iter().find(|(key, _)| *key == value).map_or("Custom", |(_, title)| title);
+                        self.shaping_edit = None;
+                        self.change_shaping(|shaping| shaping.set_profile(&value), Some(format!("Limiting profile changed to {title}")));
                     }
                     "networkRefreshInterval" => {
                         self.settings.network_refresh_interval = value.parse().unwrap_or(2500);
@@ -729,7 +871,9 @@ impl PulseApp {
                     }
                     _ => {}
                 },
+                Action::Number(key, value) => self.change_shaping(|shaping| shaping.set(key, value), None),
                 Action::Switch(key, on) => match key {
+                    "host" | "ecn" => self.change_shaping(|shaping| shaping.set(key, u32::from(on)), None),
                     "collapseSidebar" => {
                         self.settings.sidebar_collapsed = on;
                         self.save_settings();

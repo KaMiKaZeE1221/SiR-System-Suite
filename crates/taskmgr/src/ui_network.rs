@@ -153,7 +153,8 @@ impl PulseApp {
     }
 
     fn traffic_panel(&mut self, ui: &mut Ui, theme: &Theme) {
-        let (ordered, app_count, background_count) = self.network_groups();
+        let groups = self.network_groups();
+        let (ordered, app_count, background_count) = (&groups.0, groups.1, groups.2);
         let visible: Vec<NetworkGroup> = ordered.iter().take(self.network_limit).cloned().collect();
         self.network_rendered = visible.clone();
         let width = ui.available_width();

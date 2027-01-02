@@ -126,7 +126,7 @@ fn rasterize(icon: Icon, px: u32, stroke: f32) -> egui::ColorImage {
         r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {view} {view}" fill="none" stroke="#ffffff" stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round">{inner}</svg>"##
     );
     let mut pixmap = resvg::tiny_skia::Pixmap::new(px, px).expect("pixmap");
-    if let Ok(tree) = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()) {
+    if let Ok(tree) = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default()) {
         let scale = px as f32 / tree.size().width();
         resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
     }

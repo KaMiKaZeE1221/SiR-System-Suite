@@ -178,6 +178,7 @@ pub struct Shared {
     collector: Mutex<crate::telemetry::Collector>,
     pub icons: IconStore,
     pub quitting: AtomicBool,
+    /// Whether Network Control is on, and the packet engine's settings command.
     network_flags: Mutex<(bool, String)>,
     policies: Mutex<BTreeMap<String, NetworkPolicy>>,
     global_limit: Mutex<GlobalLimit>,
@@ -196,7 +197,7 @@ impl Shared {
             collector: Mutex::new(crate::telemetry::Collector::new()),
             icons: IconStore::new(&config_dir),
             quitting: AtomicBool::new(false),
-            network_flags: Mutex::new((settings.network_tools_enabled, settings.network_aqm_profile.clone())),
+            network_flags: Mutex::new((settings.network_tools_enabled, settings.network_shaping.command())),
             policies: Mutex::new(crate::network::load_policies(&config_dir)),
             global_limit: Mutex::new(crate::network::load_global_limit(&config_dir)),
             affinity: Mutex::new(sanitize_affinity(read_object(&config_dir.join("process-affinity.json")))),
@@ -216,8 +217,8 @@ impl Shared {
         lock(&self.network_flags).clone()
     }
 
-    pub fn set_network_flags(&self, enabled: bool, profile: &str) {
-        *lock(&self.network_flags) = (enabled, profile.to_owned());
+    pub fn set_network_flags(&self, enabled: bool, engine_config: String) {
+        *lock(&self.network_flags) = (enabled, engine_config);
     }
 
     pub fn policies(&self) -> BTreeMap<String, NetworkPolicy> {
@@ -630,13 +631,14 @@ fn external_ip(shared: &Shared) -> Option<String> {
     if let Some(ip) = lock(&shared.external_ip).clone() {
         return Some(ip);
     }
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_millis(4500)).build();
-    let response = agent
-        .get("https://api.ipify.org?format=json")
-        .set("User-Agent", "SiR-Task-Manager")
+    let mut response = ureq::get("https://api.ipify.org?format=json")
+        .config()
+        .timeout_global(Some(Duration::from_millis(4500)))
+        .build()
+        .header("User-Agent", "SiR-Task-Manager")
         .call()
         .ok()?;
-    let value: Value = response.into_json().ok()?;
+    let value: Value = response.body_mut().read_json().ok()?;
     let ip = text(&value, "ip");
     if ip.is_empty() {
         return None;

@@ -185,33 +185,8 @@ pub fn runtime_status() -> Option<Value> {
     send_command("STATUS", Duration::from_millis(500)).ok()
 }
 
-struct EngineConfig {
-    profile: &'static str,
-    target: u32,
-    interval: u32,
-    drop_spacing: u32,
-    burst: u32,
-    buffer: u32,
-}
-
-fn engine_config(profile: &str) -> EngineConfig {
-    match profile {
-        "latency" => EngineConfig { profile: "latency", target: 5, interval: 2000, drop_spacing: 1000, burst: 2, buffer: 500 },
-        "throughput" => EngineConfig { profile: "throughput", target: 10, interval: 10000, drop_spacing: 5000, burst: 10, buffer: 4000 },
-        _ => EngineConfig { profile: "balanced", target: 5, interval: 5000, drop_spacing: 2500, burst: 5, buffer: 2000 },
-    }
-}
-
 pub fn sync_engine_config(shared: &Shared) -> bool {
-    let config = engine_config(&shared.network_flags().1);
-    send_command(
-        &format!(
-            "CONFIG\t{}\t{}\t{}\t{}\t{}",
-            config.target, config.interval, config.drop_spacing, config.burst, config.buffer
-        ),
-        Duration::from_millis(1500),
-    )
-    .is_ok()
+    send_command(&shared.network_flags().1, Duration::from_millis(1500)).is_ok()
 }
 
 pub fn traffic(shared: &Shared) -> Vec<TrafficItem> {
@@ -436,32 +411,38 @@ fn stop_engine() -> Result<(), String> {
     Err("The WinDivert packet engine did not stop cleanly.".into())
 }
 
-pub fn driver_status(shared: &Shared) -> DriverStatus {
+/// "Valid" when the bundled driver is the signed file this build was made for. The
+/// file is only read again when it has changed.
+fn driver_signature(driver: &std::path::Path) -> String {
+    type Stamp = (u64, Option<std::time::SystemTime>);
+    static KNOWN: std::sync::Mutex<Option<(Stamp, String)>> = std::sync::Mutex::new(None);
+    let Ok(info) = std::fs::metadata(driver) else { return "Missing".into() };
+    let stamp = (info.len(), info.modified().ok());
+    let mut known = KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((seen, signature)) = &*known
+        && *seen == stamp
+    {
+        return signature.clone();
+    }
+    let Ok(bytes) = std::fs::read(driver) else { return "Unknown".into() };
+    let digest: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02X}")).collect();
+    let signature = if digest == WINDIVERT_SHA256 { "Valid" } else { "Hash mismatch" }.to_owned();
+    *known = Some((stamp, signature.clone()));
+    signature
+}
+
+pub fn driver_status(_shared: &Shared) -> DriverStatus {
     let executable = engine_package_path("PulseNetworkEngine.exe");
     let dll = engine_package_path("WinDivert.dll");
     let driver = engine_package_path("WinDivert64.sys");
-    let mut signature = "Missing".to_owned();
-    if driver.is_file() {
-        signature = match std::fs::read(&driver) {
-            Ok(bytes) => {
-                let digest: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02X}")).collect();
-                if digest == WINDIVERT_SHA256 { "Valid".into() } else { "Hash mismatch".into() }
-            }
-            Err(_) => "Unknown".into(),
-        };
-    }
+    let signature = driver_signature(&driver);
     let package_present = executable.is_file() && dll.is_file() && driver.is_file();
     let package_ready = package_present && signature == "Valid";
     let runtime = runtime_status().unwrap_or(Value::Null);
     let running = flag(&runtime, "running");
-    let service = ps::ps_json(
-        r#"
-    $driver=Get-CimInstance Win32_SystemDriver -Filter "Name='WinDivert'" -ErrorAction SilentlyContinue
-    if($driver){[pscustomobject]@{state=[string]$driver.State;path=[string]$driver.PathName}}
-  "#,
-        Duration::from_secs(5),
-    );
-    let service_path = service.as_ref().map(|value| text(value, "path")).unwrap_or_default();
+    // Windows keeps a loaded driver's path here; asking WMI for it took a whole
+    // PowerShell process on every refresh.
+    let service_path = platform::registry_string(r"SYSTEM\CurrentControlSet\Services\WinDivert", "ImagePath").unwrap_or_default();
     let installed = !service_path.is_empty()
         && service_path
             .to_lowercase()
@@ -473,7 +454,6 @@ pub fn driver_status(shared: &Shared) -> DriverStatus {
         package_ready,
         signature,
         version: "2.2.2".into(),
-        aqm_profile: engine_config(&shared.network_flags().1).profile.into(),
         download_shaping: package_ready,
         ..Default::default()
     };
@@ -514,7 +494,10 @@ pub fn apply_runtime(status: &mut DriverStatus, runtime: &Value) {
         scheduler_workers: r("schedulerWorkers"),
         average_batch_size: r("averageBatchSize"),
         average_scheduler_batch_size: r("averageSchedulerBatchSize"),
-        codel_target_ms: r("coDelTargetMs"),
+        marked_packets: r("markedPackets"),
+        target_ms: r("targetMs"),
+        burst_ms: r("burstMs"),
+        buffer_ms: r("bufferMs"),
         upload_bytes: r("uploadBytes"),
         download_bytes: r("downloadBytes"),
         queue_delay_ms: r("queueDelayUs") / 1000.0,
@@ -562,17 +545,24 @@ pub fn connections(shared: &Shared) -> Vec<NetworkConnection> {
     }
     let processes = crate::telemetry::process_list();
     let windows = crate::telemetry::window_pids();
-    let table: std::collections::HashMap<u32, Owner> = processes
+    let mut table: std::collections::HashMap<u32, Owner> = processes
         .into_iter()
-        .map(|(pid, parent, name)| {
-            let path = platform::process_image_path(pid).unwrap_or_default();
-            (pid, Owner { pid, parent, name, path, is_app: windows.contains(&pid) })
-        })
+        .map(|(pid, parent, name)| (pid, Owner { pid, parent, name, path: String::new(), is_app: windows.contains(&pid) }))
         .collect();
     let mut roots = std::collections::HashMap::new();
-    let mut rows: Vec<NetworkConnection> = endpoints()
+    let endpoints: Vec<Endpoint> = endpoints().into_iter().filter(|endpoint| endpoint.pid > 0).collect();
+    // Only programs with a connection, and the apps they belong to, need their path.
+    let mut shown: std::collections::HashSet<u32> = endpoints.iter().map(|endpoint| endpoint.pid).collect();
+    for pid in shown.clone() {
+        shown.extend(resolve_app_root(&table, pid, &mut roots));
+    }
+    for pid in shown {
+        if let Some(owner) = table.get_mut(&pid) {
+            owner.path = platform::process_image_path(pid).unwrap_or_default();
+        }
+    }
+    let mut rows: Vec<NetworkConnection> = endpoints
         .into_iter()
-        .filter(|endpoint| endpoint.pid > 0)
         .map(|endpoint| {
             let owner = table.get(&endpoint.pid);
             let root = resolve_app_root(&table, endpoint.pid, &mut roots).and_then(|pid| table.get(&pid));
@@ -596,13 +586,7 @@ pub fn connections(shared: &Shared) -> Vec<NetworkConnection> {
             }
         })
         .collect();
-    rows.sort_by(|a, b| {
-        a.process_name
-            .to_lowercase()
-            .cmp(&b.process_name.to_lowercase())
-            .then_with(|| a.protocol.cmp(&b.protocol))
-            .then_with(|| a.local_port.cmp(&b.local_port))
-    });
+    rows.sort_by_cached_key(|row| (row.process_name.to_lowercase(), row.protocol.clone(), row.local_port));
     rows.truncate(2500);
     rows
 }

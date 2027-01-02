@@ -86,16 +86,16 @@ fn release_url(path: &str) -> String {
 
 /// Checks the newest GitHub release. `Ok(None)` means this build is current.
 pub fn check() -> Result<Option<UpdateInfo>, String> {
-    let response = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(20))
+    let response = ureq::get(release_url("latest.yml"))
+        .config()
+        .timeout_global(Some(std::time::Duration::from_secs(20)))
         .build()
-        .get(&release_url("latest.yml"))
-        .set("User-Agent", USER_AGENT)
+        .header("User-Agent", USER_AGENT)
         .call();
     let text = match response {
-        Ok(response) => response.into_string().map_err(|_| "Update check failed: the release feed could not be read.".to_owned())?,
-        Err(ureq::Error::Status(404, _)) => return Err("No release with an installer has been published yet.".into()),
-        Err(ureq::Error::Status(code, _)) => return Err(format!("Update check failed: GitHub answered {code}.")),
+        Ok(mut response) => response.body_mut().read_to_string().map_err(|_| "Update check failed: the release feed could not be read.".to_owned())?,
+        Err(ureq::Error::StatusCode(404)) => return Err("No release with an installer has been published yet.".into()),
+        Err(ureq::Error::StatusCode(code)) => return Err(format!("Update check failed: GitHub answered {code}.")),
         Err(_) => return Err("Update check failed: GitHub could not be reached.".into()),
     };
     let latest = parse_latest_yml(&text).ok_or("The latest release's latest.yml could not be read.")?;
@@ -125,10 +125,10 @@ pub fn download(update: &UpdateInfo, progress: Arc<AtomicU64>) -> Result<PathBuf
     let target = directory.join(name);
     let partial = directory.join(format!("{name}.part"));
     let response = ureq::get(&update.installer_url)
-        .set("User-Agent", USER_AGENT)
+        .header("User-Agent", USER_AGENT)
         .call()
         .map_err(|_| "Download failed: GitHub could not be reached.".to_owned())?;
-    let mut reader = response.into_reader();
+    let mut reader = response.into_body().into_reader();
     let mut file = File::create(&partial).map_err(|error| format!("Couldn't save the installer: {error}"))?;
     let mut hasher = Sha512::new();
     let mut buffer = vec![0u8; 256 * 1024];

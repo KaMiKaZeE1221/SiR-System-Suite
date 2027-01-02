@@ -1,8 +1,8 @@
 param(
     # Folder holding WinDivert 2.2.2's include\windivert.h and x64\WinDivert.lib.
-    [string]$WinDivert = 'J:\SiR_Task_Manager\vendor\WinDivert',
+    [string]$WinDivert = (Join-Path $PSScriptRoot '..\..\SiR_Task_Manager\vendor\WinDivert'),
     # MSVC build tools (any edition with VC\Auxiliary\Build\vcvars64.bat).
-    [string]$BuildTools = 'J:\SiR_Task_Manager\.toolchain\vs-buildtools',
+    [string]$BuildTools = (Join-Path $PSScriptRoot '..\..\SiR_Task_Manager\.toolchain\vs-buildtools'),
     # Builds and runs the engine's tests instead. They use a stand-in for the driver,
     # so they need no administrator rights and touch no real traffic.
     [switch]$Test
@@ -42,7 +42,7 @@ if ($LASTEXITCODE -ne 0) { throw "The engine build failed with exit code $LASTEX
 
 if ($Test) {
     Copy-Item -LiteralPath (Join-Path $release 'WinDivert.dll') -Destination $work -Force
-    $runs = foreach ($group in 1..4) {
+    $runs = foreach ($group in 1..7) {
         $log = Join-Path $work "engine-tests-$group.log"
         $process = Start-Process -FilePath $output -ArgumentList $group -WorkingDirectory $work -NoNewWindow -PassThru -RedirectStandardOutput $log
         $null = $process.Handle # keeps the exit code readable

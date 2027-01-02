@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align2, Color32, CursorIcon, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
 use crate::app::{ENGINE_WINDOW, EnginePoint, PulseApp};
-use crate::model::{GlobalLimit, format_bytes, friendly_name, locale_decimal, locale_number, network_rate_value, to_fixed};
+use crate::model::{GlobalLimit, format_bytes, locale_decimal, locale_number, network_rate_value, to_fixed};
 use crate::theme::{self, Theme, alpha, font};
 use crate::ui_tables::panel;
 use crate::widgets::{self as w, Kind};
@@ -84,13 +84,14 @@ fn sections(app: &PulseApp) -> [Section; 3] {
     let engine = &app.network_driver;
     let n = locale_number;
     let lookups = engine.route_cache_hits + engine.route_cache_misses;
-    let profile = [&engine.aqm_profile, &app.settings.network_aqm_profile].into_iter().find(|value| !value.is_empty()).map_or("balanced", |value| value);
+    let shaping = &app.settings.network_shaping;
+    let time = |value: f64| if value != 0.0 { format!("{} ms", n(value)) } else { "—".into() };
     [
         (
             "How it is set up",
             vec![
-                ("Queue mode", if !engine.running { "Off".into() } else if engine.queue_mode.is_empty() { "FQ-CoDel".into() } else { engine.queue_mode.clone() }, "How waiting packets are ordered. FQ-CoDel takes turns between connections, so a large download does not hold up the rest."),
-                ("Queue profile", friendly_name(profile), "Set under Settings, Network, Network Control."),
+                ("Limiting type", if !engine.running { "Off".into() } else if engine.queue_mode.is_empty() { shaping.kind().title.into() } else { engine.queue_mode.clone() }, shaping.kind().summary),
+                ("Profile", shaping.profile_title().into(), "Set under Settings, Network, Network Control."),
                 (
                     "Traffic it handles",
                     match engine.capture_mode.as_str() {
@@ -110,7 +111,8 @@ fn sections(app: &PulseApp) -> [Section; 3] {
                     },
                     "Untouched traffic stays inside Windows and never reaches the engine.",
                 ),
-                ("Delay target", if engine.codel_target_ms != 0.0 { format!("{} ms", engine.codel_target_ms) } else { "—".into() }, "CoDel target: when packets keep waiting longer than this, some are dropped so the sender slows down."),
+                ("Delay target", time(engine.target_ms), "When packets keep waiting longer than this, some are dropped so the sender slows down. Only FQ-CoDel and FQ-PIE have one."),
+                ("Burst / queue size", format!("{} / {}", time(engine.burst_ms), time(engine.buffer_ms)), "How much may leave at once, and how much may wait, as time at the limit's speed."),
                 ("Receive / send workers", format!("{} / {}", n(engine.receive_workers), n(engine.scheduler_workers)), "Threads that take packets in, and threads that send held packets on."),
             ],
         ),
@@ -133,7 +135,8 @@ fn sections(app: &PulseApp) -> [Section; 3] {
                 ("Matched to an app", n(engine.mapped_packets), "Packets the engine could tell belonged to a particular app."),
                 ("Sent straight on", n(engine.fast_path_packets), "Packets that did not have to wait."),
                 ("Held back first", n(engine.queued_policy_packets), "Packets that waited their turn to stay within a limit."),
-                ("Dropped to cut delay", n(engine.aqm_dropped_packets), "AQM drops: removed on purpose so a sender slows down."),
+                ("Dropped to cut delay", n(engine.aqm_dropped_packets), "Removed on purpose so a sender slows down."),
+                ("Marked instead (ECN)", n(engine.marked_packets), "Packets that asked their sender to slow down without being dropped."),
                 ("Dropped, queue full", n((engine.dropped_packets - engine.aqm_dropped_packets).max(0.0)), "Overflow drops: more arrived than the limit could hold."),
                 ("Send / filter errors", format!("{} / {}", n(engine.send_failures), n(engine.capture_rebuild_failures)), "Packets Windows refused, and filter updates that failed. Both should stay at 0."),
             ],
@@ -407,7 +410,7 @@ impl PulseApp {
                 run.clear();
             };
             for point in &self.engine_points {
-                // Time without readings (another page was open) stays empty.
+                // Time without readings (the window was minimized) stays empty.
                 if previous.is_some_and(|at| point.at.duration_since(at).as_secs_f32() > 4.0) {
                     flush(&mut run);
                 }

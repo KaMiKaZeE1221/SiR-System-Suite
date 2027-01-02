@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use crate::shaping::Shaping;
 use crate::model::{flag, num, text};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -202,7 +203,8 @@ pub struct UiSettings {
     pub history_sort: Sort,
     pub detail_sort: Sort,
     pub network_tools_enabled: bool,
-    pub network_aqm_profile: String,
+    /// How limited traffic is queued and dropped.
+    pub network_shaping: Shaping,
     pub network_refresh_interval: u64,
     pub network_sort: Sort,
     /// Whether the Network page's Application traffic list is unfolded.
@@ -238,7 +240,7 @@ impl Default for UiSettings {
             history_sort: Sort::new("cpuSeconds", -1),
             detail_sort: Sort::new("name", 1),
             network_tools_enabled: false,
-            network_aqm_profile: "balanced".into(),
+            network_shaping: Shaping::default(),
             network_refresh_interval: 2500,
             network_sort: Sort::new("network", -1),
             network_traffic_open: true,
@@ -392,9 +394,7 @@ impl UiSettings {
         settings.network_tools_enabled = get_bool("networkToolsEnabled").unwrap_or(false);
         settings.network_start_engine_on_launch = get_bool("networkStartEngineOnLaunch").unwrap_or(false);
         settings.network_traffic_open = get_bool("networkTrafficOpen").unwrap_or(true);
-        settings.network_aqm_profile = get_string("networkAqmProfile")
-            .filter(|value| ["latency", "balanced", "throughput"].contains(&value.as_str()))
-            .unwrap_or_else(|| "balanced".into());
+        settings.network_shaping = Shaping::from_value(saved.get("networkShaping"), &text(saved, "networkAqmProfile"));
         let refresh = num(saved, "networkRefreshInterval") as u64;
         settings.network_refresh_interval = if [1000, 2500, 5000].contains(&refresh) { refresh } else { 2500 };
         let network_key = saved.get("networkSort").map(|value| text(value, "key")).unwrap_or_default();
@@ -453,7 +453,7 @@ impl UiSettings {
             "historySort": self.history_sort.to_value(),
             "detailSort": self.detail_sort.to_value(),
             "networkToolsEnabled": self.network_tools_enabled,
-            "networkAqmProfile": self.network_aqm_profile,
+            "networkShaping": self.network_shaping.to_value(),
             "networkRefreshInterval": self.network_refresh_interval,
             "networkSort": self.network_sort.to_value(),
             "networkTrafficOpen": self.network_traffic_open,

@@ -46,6 +46,8 @@ static bool gFilterError = false;
 struct Seen { std::uint64_t bytes = 0; std::uint32_t last = 0; bool ordered = true; double totalDelayMs = 0; double maxDelayMs = 0; int packets = 0; };
 static std::map<int, Seen> gSeen; // by remote port
 static int gFailures = 0;
+static int gMarked = 0; // packets that came back with the congestion mark
+static bool gBadChecksum = false;
 
 static HANDLE FakeOpen(const char* filter, WINDIVERT_LAYER, INT16, UINT64) {
     std::lock_guard<std::mutex> lock(gTestMutex);
@@ -97,6 +99,13 @@ static BOOL FakeSendEx(HANDLE, const VOID* packet, UINT length, UINT* sent, UINT
         UINT dataLength = 0, nextLength = 0;
         WinDivertHelperParsePacket(current, remaining, nullptr, nullptr, nullptr, nullptr, nullptr,
             &tcp, nullptr, &data, &dataLength, &next, &nextLength);
+        if ((current[1] & 3) == 3) {
+            ++gMarked;
+            std::uint32_t sum = 0;
+            for (int at = 0; at < 20; at += 2) sum += (current[at] << 8) | current[at + 1];
+            while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
+            if (sum != 0xFFFF) gBadChecksum = true;
+        }
         Seen& seen = gSeen[ntohs(addresses[index].Outbound ? tcp->DstPort : tcp->SrcPort)];
         const std::uint32_t sequence = ntohl(tcp->SeqNum);
         if (seen.packets != 0 && sequence <= seen.last) seen.ordered = false;
@@ -153,6 +162,7 @@ struct Source {
     UINT16 remotePort; // the key its results are counted under
     double mbps;
     std::size_t size = 1500;
+    bool ecn = false;
 };
 
 static bool Captured(const Packet& packet) {
@@ -170,6 +180,7 @@ static std::map<int, double> Run(const std::vector<Source>& sources, double seco
     {
         std::lock_guard<std::mutex> lock(gTestMutex);
         gSeen.clear();
+        gMarked = 0;
     }
     std::vector<char> captured;
     for (const Source& source : sources) {
@@ -191,6 +202,7 @@ static std::map<int, double> Run(const std::vector<Source>& sources, double seco
                     continue;
                 }
                 Packet packet = Make(source.outbound, source.remote, source.localPort, source.remotePort, source.size, sequence++);
+                if (source.ecn) packet.bytes[1] = 2;
                 std::lock_guard<std::mutex> lock(gTestMutex);
                 gArrivals.push_back(std::move(packet));
             }
@@ -310,7 +322,7 @@ int main(int argc, char** argv) {
     Check(result[80] > 85, "90 Mbps is not slowed down");
 
     std::printf("A light connection beside a flood\n");
-    gBufferWindowMs = 500; gCoDelIntervalMs = 2000; gDropSpacingMs = 1000; gPacingBurstMs = 2;
+    Configure("type=fq_codel\tinterval=2000\tspacing=1000\tburst=2\tbuffer=500");
     Apply(Line("*", 0, 50000000, "\t1"));
     result = Run({{false, kInternet, 6000, 80, 300}, {false, kInternet, 6002, 82, 1, 200}}, 4);
     Check(Near(result[82], 1, 0.03), "nothing of the light connection is dropped");
@@ -342,6 +354,90 @@ int main(int argc, char** argv) {
     Apply("");
     Check(gOpenFilter == "false", "nothing is captured");
     Check(HandleCommand("STATUS").find("\"captureMode\":\"idle\"") != std::string::npos, "status is idle");
+    }
+    const Source flood{false, kInternet, 6000, 80, 150};
+    const Source light{false, kInternet, 6002, 82, 1, 200};
+    auto wait = [](int port) { return gSeen[port].totalDelayMs / (std::max)(1, gSeen[port].packets); };
+    if (in(5)) {
+    std::printf("FQ-PIE\n");
+    Apply(Line("*", 0, 50000000, "\t1"));
+    Check(Configure("type=fq_pie\ttarget=20\tburst=2") == "{\"ok\":true}", "accepted");
+    result = Run({flood, light}, 5);
+    Check(Near(result[80] + result[82], 50, 0.08), "held to 50 Mbps");
+    Check(Near(result[82], 1, 0.05) && wait(82) < 5, "the light connection gets through quickly");
+    Check(wait(80) < 1000, "the flood's own queue is kept short of the full buffer");
+    Check(gAqmDroppedPackets.load() > 0, "by dropping early");
+
+    std::printf("FQ-PIE with ECN\n");
+    Settle();
+    Configure("type=fq_pie\ttarget=20\tburst=2\tecn=1");
+    Source marked{false, kInternet, 6000, 80, 55};
+    marked.ecn = true;
+    result = Run({marked}, 4);
+    Check(gMarked > 0, "packets are marked");
+    Check(!gBadChecksum, "with a correct checksum");
+    }
+    if (in(6)) {
+    std::printf("Fair queueing\n");
+    Apply(Line("*", 0, 50000000, "\t1"));
+    Configure("type=fair_queue\tburst=2\tbuffer=300");
+    result = Run({flood, {false, kInternet, 6003, 83, 150, 700}, light}, 4);
+    Check(Near(result[80] + result[82] + result[83], 50, 0.08), "held to 50 Mbps");
+    Check(Near(result[80], result[83], 0.1), "big and small packets share by bytes, not by packets");
+    Check(Near(result[82], 1, 0.05) && wait(82) < 5, "the light connection gets through quickly");
+    Check(gAqmDroppedPackets.load() == 0, "nothing is dropped early");
+
+    std::printf("Shared by remote address\n");
+    Settle();
+    Configure("type=fair_queue\tburst=2\tbuffer=300\thost=1");
+    result = Run({flood, {false, kInternet, 6003, 83, 150}, {false, Ip(93, 184, 216, 99), 6004, 84, 150}}, 4);
+    Check(Near(result[84], 25, 0.1), "one address gets half, however many connections the other has");
+
+    std::printf("Token bucket\n");
+    Settle();
+    Configure("type=token_bucket\tburst=5\tbuffer=200");
+    result = Run({flood, light}, 3);
+    Check(Near(result[80] + result[82], 50, 0.08), "held to 50 Mbps");
+    Check(wait(82) > 50, "everything waits in one line");
+    }
+    if (in(7)) {
+    std::printf("Policing\n");
+    Apply(Line("*", 0, 50000000, "\t1"));
+    Configure("type=policer\tburst=50");
+    result = Run({flood}, 3);
+    Check(Near(result[80], 50, 0.08), "held to 50 Mbps");
+    Check(wait(80) < 5, "without any queue");
+    Check(HandleCommand("STATUS").find("\"shapingType\":\"policer\"") != std::string::npos, "and reported");
+    Apply(Line("*", 1000000, 0, "\t1"));
+    result = Run({{true, kInternet, 6000, 80, 3}}, 4);
+    Check(Near(result[80], 1, 0.12), "1 Mbps works too");
+
+    std::printf("Changing type while packets wait\n");
+    Apply(Line("*", 0, 20000000, "\t1") + Line(app, 0, 10000000));
+    Configure("type=token_bucket\tbuffer=2000");
+    std::thread change([] {
+        for (const char* type : {"fq_pie", "fq_codel", "policer", "fair_queue", "token_bucket", "fq_codel"}) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            Configure(std::string("type=") + type);
+        }
+    });
+    // Regrouping the connections may swap a few packets once, which TCP copes with.
+    const int failures = gFailures;
+    Run({managed, free1}, 3);
+    gFailures = failures;
+    change.join();
+    Check(Configure("type=nonsense").find("\"ok\":false") != std::string::npos, "an unknown type is refused");
+    Check(Configure("target=abc").find("\"ok\":false") != std::string::npos, "a bad number is refused");
+    Settle();
+    {
+        std::lock_guard<std::mutex> lock(gQueueMutex);
+        Check(gQueuedBytes == 0, "every queue empties");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+    {
+        std::lock_guard<std::mutex> lock(gQueueMutex);
+        Check(!gFineTimer && gFreeBuffers.empty(), "the fine timer and spare buffers are given back when quiet");
+    }
     }
     Check(!gFilterError, "every filter compiled");
 

@@ -54,15 +54,68 @@ constexpr std::size_t kSchedulerWorkerCount = 4u;
 constexpr std::size_t kMaxQueuedBytes = 128u * 1024u * 1024u;
 constexpr std::size_t kMaxQueuedBytesPerShaper = 32u * 1024u * 1024u;
 constexpr std::size_t kMaximumTransmissionUnit = 1500u;
+
+// How traffic above a limit is treated. Every type holds the same average rate; they
+// differ in what waits, for how long, and what is dropped.
+enum class Discipline {
+    FqCodel,    // a queue per flow; CoDel drops from a flow that keeps waiting
+    FqPie,      // a queue per flow; PIE drops at random, more often as the wait grows
+    FairQueue,  // a queue per flow; drops only when the buffer is full
+    TokenBucket,// one queue for everything, first come first served
+    Policer,    // no queue: what does not fit the allowance is dropped at once
+};
+
+struct DisciplineName {
+    Discipline discipline;
+    const char* key;
+    const char* title;
+};
+constexpr DisciplineName kDisciplines[] = {
+    {Discipline::FqCodel, "fq_codel", "FQ-CoDel"},
+    {Discipline::FqPie, "fq_pie", "FQ-PIE"},
+    {Discipline::FairQueue, "fair_queue", "Fair queueing"},
+    {Discipline::TokenBucket, "token_bucket", "Token bucket"},
+    {Discipline::Policer, "policer", "Policing"},
+};
+
 // User-mode ingress shaping reacts much more strongly to loss than a router
 // queue because the packet has already reached the host. Flow isolation does
-// the immediate latency work; CoDel is deliberately conservative here and
-// only acts on a queue that has remained persistently bloated.
-constexpr std::uint64_t kDefaultCoDelTargetMs = 5;
-constexpr std::uint64_t kDefaultCoDelIntervalMs = 5000;
-constexpr std::uint64_t kDefaultDropSpacingMs = 2500;
-constexpr std::uint64_t kDefaultPacingBurstMs = 5;
-constexpr std::uint64_t kDefaultBufferWindowMs = 2000;
+// the immediate latency work; the drop controllers are deliberately conservative
+// by default and only act on a queue that has remained persistently bloated.
+struct Shaping {
+    Discipline discipline = Discipline::FqCodel;
+    // Delay a queue may keep before CoDel or PIE acts on it.
+    std::uint64_t targetMs = 5;
+    // CoDel: how long the delay must last first, and the least time between drops.
+    std::uint64_t intervalMs = 5000;
+    std::uint64_t dropSpacingMs = 2500;
+    // PIE: how often the drop chance is worked out, its two weights (in thousandths),
+    // and how long a new burst is left alone.
+    std::uint64_t updateMs = 15;
+    std::uint64_t alpha = 125;
+    std::uint64_t beta = 1250;
+    std::uint64_t burstAllowanceMs = 150;
+    // Flow queues: bytes each one sends per turn, and whether all connections to one
+    // remote address share a turn.
+    std::uint64_t quantum = 1514;
+    bool perHost = false;
+    // Mark packets that support ECN instead of dropping them.
+    bool ecn = false;
+    // How much may leave at once, and how much may wait, as time at the limit's rate.
+    std::uint64_t burstMs = 5;
+    std::uint64_t bufferMs = 2000;
+
+    bool FlowQueues() const {
+        return discipline != Discipline::TokenBucket && discipline != Discipline::Policer;
+    }
+};
+
+const DisciplineName& NameOf(Discipline discipline) {
+    for (const DisciplineName& entry : kDisciplines) {
+        if (entry.discipline == discipline) return entry;
+    }
+    return kDisciplines[0];
+}
 
 struct Policy {
     std::uint64_t uploadBps = 0;
@@ -103,10 +156,21 @@ struct QueuedPacket {
 struct FlowQueue {
     std::deque<QueuedPacket> packets;
     std::size_t bytes = 0;
+    // Deficit round robin: bytes this flow may still send in its turn.
+    std::int64_t deficit = 0;
+    bool listed = false;
+    std::chrono::steady_clock::time_point lastActive;
+    // CoDel.
     std::chrono::steady_clock::time_point firstAboveTarget;
     std::chrono::steady_clock::time_point nextDrop;
     std::uint32_t dropCount = 0;
     bool dropping = false;
+    // PIE.
+    std::chrono::steady_clock::time_point pieUpdated;
+    std::chrono::steady_clock::time_point pieQuietUntil;
+    double pieChance = 0;
+    double pieAccumulated = 0;
+    double pieOldDelay = 0;
 };
 
 struct ShaperQueue {
@@ -118,12 +182,18 @@ struct ShaperQueue {
     std::chrono::steady_clock::time_point nextSend;
     std::chrono::steady_clock::time_point batchReady;
     std::chrono::steady_clock::time_point tokenUpdated;
-    std::uint64_t tokens = 0;
+    // Below zero while a policer makes up for a packet larger than its allowance.
+    std::int64_t tokens = 0;
     std::uint64_t tokenCapacity = 0;
     bool sending = false;
     bool global = false;
+    // Flows keep their state for a while after running empty, so a connection that
+    // pauses for a moment does not look brand new. Entries never move.
     std::unordered_map<std::uint64_t, FlowQueue> flows;
-    std::deque<std::uint64_t> activeFlows;
+    // New flows go first, once: a light flow is always new and never waits long.
+    std::deque<FlowQueue*> newFlows;
+    std::deque<FlowQueue*> oldFlows;
+    std::chrono::steady_clock::time_point swept;
 };
 
 struct TrafficStat {
@@ -174,15 +244,27 @@ std::atomic<std::uint64_t> gSchedulerBatches{0};
 std::atomic<std::uint64_t> gScheduledPackets{0};
 std::atomic<std::uint64_t> gFastPathPackets{0};
 std::atomic<std::uint64_t> gQueuedPolicyPackets{0};
-std::atomic<std::uint64_t> gCoDelTargetMs{kDefaultCoDelTargetMs};
-std::atomic<std::uint64_t> gCoDelIntervalMs{kDefaultCoDelIntervalMs};
-std::atomic<std::uint64_t> gDropSpacingMs{kDefaultDropSpacingMs};
-std::atomic<std::uint64_t> gPacingBurstMs{kDefaultPacingBurstMs};
-std::atomic<std::uint64_t> gBufferWindowMs{kDefaultBufferWindowMs};
+std::atomic<std::uint64_t> gMarkedPackets{0};
+// Guards everything below, up to the traffic counters.
 std::mutex gQueueMutex;
 std::condition_variable gQueueChanged;
+Shaping gShaping;
+// Entries are never removed: capture routes point straight at them.
 std::unordered_map<std::string, ShaperQueue> gShapers;
 std::size_t gQueuedBytes = 0;
+// Packet buffers ready for reuse, so steady traffic allocates nothing.
+std::vector<std::vector<std::uint8_t>> gFreeBuffers;
+constexpr std::size_t kMaxFreeBuffers = 1024u;
+constexpr std::size_t kMaxFreeBufferBytes = 4096u;
+// One scheduler times the next send; the others sleep until there is work.
+std::uint64_t gTimerOwner = 0;
+bool gTimerActive = false;
+std::chrono::steady_clock::time_point gTimerDue;
+// The 1 ms system timer costs power on the whole PC, so it is held only while
+// packets are waiting.
+bool gFineTimer = false;
+std::chrono::steady_clock::time_point gLastQueued;
+HANDLE gStopEvent = nullptr;
 std::shared_mutex gTrafficMutex;
 std::unordered_map<std::string, TrafficStat> gTraffic;
 std::chrono::steady_clock::time_point gTrafficSampleTime;
@@ -218,9 +300,14 @@ std::wstring LowerPath(std::wstring value) {
 std::string ProcessPath(DWORD processId) {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
     if (process == nullptr) return {};
-    std::wstring path(32768, L'\0');
+    std::wstring path(MAX_PATH, L'\0');
     DWORD length = static_cast<DWORD>(path.size());
-    const BOOL success = QueryFullProcessImageNameW(process, 0, path.data(), &length);
+    BOOL success = QueryFullProcessImageNameW(process, 0, path.data(), &length);
+    if (!success && GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+        path.assign(32768, L'\0');
+        length = static_cast<DWORD>(path.size());
+        success = QueryFullProcessImageNameW(process, 0, path.data(), &length);
+    }
     CloseHandle(process);
     if (!success || length == 0) return {};
     path.resize(length);
@@ -437,8 +524,8 @@ void SeedExistingConnections() {
 
 struct CaptureRoute {
     std::string path;
-    std::string uploadShaperKey;
-    std::string downloadShaperKey;
+    ShaperQueue* uploadShaper = nullptr;
+    ShaperQueue* downloadShaper = nullptr;
     Policy policy;
     TrafficStat* traffic = nullptr;
 };
@@ -620,10 +707,14 @@ CaptureFilter BuildCaptureFilter() {
     auto state = std::make_shared<CaptureState>();
     state->global = globalLimit;
     state->routes.reserve(routeOwners.size());
-    for (const auto& [key, owner] : routeOwners) {
-        state->routes.emplace(key, CaptureRoute{
-            owner.first, owner.first + "|up", owner.first + "|down",
-            owner.second, GetTrafficStat(owner.first)});
+    {
+        std::lock_guard<std::mutex> lock(gQueueMutex);
+        for (const auto& [key, owner] : routeOwners) {
+            state->routes.emplace(key, CaptureRoute{
+                owner.first, &gShapers[owner.first + "|up"],
+                &gShapers[owner.first + "|down"], owner.second,
+                GetTrafficStat(owner.first)});
+        }
     }
     CaptureFilter result;
     result.portCount = state->routes.size();
@@ -829,7 +920,7 @@ void FlowLoop() {
 // every queued packet; a collision only merges two flows into one bucket.
 std::uint64_t FlowHash(UINT8 protocol, const WINDIVERT_IPHDR* ip,
     const WINDIVERT_IPV6HDR* ipv6, UINT16 sourcePort, UINT16 destinationPort,
-    bool outbound) {
+    bool outbound, bool perHost) {
     std::uint64_t hash = 1469598103934665603ull;
     auto mix = [&hash](const void* data, std::size_t length) {
         const auto* bytes = static_cast<const std::uint8_t*>(data);
@@ -839,8 +930,8 @@ std::uint64_t FlowHash(UINT8 protocol, const WINDIVERT_IPHDR* ip,
         }
     };
     const std::uint8_t direction = outbound ? 1u : 0u;
-    mix(&protocol, sizeof(protocol));
     mix(&direction, sizeof(direction));
+    if (!perHost) mix(&protocol, sizeof(protocol));
     if (ip != nullptr) {
         mix(&ip->SrcAddr, sizeof(ip->SrcAddr));
         mix(&ip->DstAddr, sizeof(ip->DstAddr));
@@ -848,8 +939,10 @@ std::uint64_t FlowHash(UINT8 protocol, const WINDIVERT_IPHDR* ip,
         mix(ipv6->SrcAddr, sizeof(ipv6->SrcAddr));
         mix(ipv6->DstAddr, sizeof(ipv6->DstAddr));
     }
-    mix(&sourcePort, sizeof(sourcePort));
-    mix(&destinationPort, sizeof(destinationPort));
+    if (!perHost) {
+        mix(&sourcePort, sizeof(sourcePort));
+        mix(&destinationPort, sizeof(destinationPort));
+    }
     return hash;
 }
 
@@ -890,11 +983,8 @@ std::chrono::nanoseconds SendTime(std::size_t bytes, std::uint64_t rate) {
 
 // The functions below run with gQueueMutex held.
 
-// Lets a packet through at once when nothing waits in front of it and the shaper
-// has the allowance for it.
-bool TakeFastPath(ShaperQueue& shaper, std::uint64_t rate, std::size_t packetLength,
+void RefillTokens(ShaperQueue& shaper, std::uint64_t rate, std::uint64_t burstMs,
     std::chrono::steady_clock::time_point now) {
-    const std::uint64_t burstMs = gPacingBurstMs.load(std::memory_order_relaxed);
     const std::uint64_t capacity = (std::max)(
         static_cast<std::uint64_t>(kMaximumTransmissionUnit),
         ((rate / 8ull) * burstMs) / 1000ull);
@@ -902,24 +992,62 @@ bool TakeFastPath(ShaperQueue& shaper, std::uint64_t rate, std::size_t packetLen
             shaper.tokenUpdated.time_since_epoch().count() == 0) {
         shaper.rate = rate;
         shaper.tokenCapacity = capacity;
-        shaper.tokens = capacity;
+        shaper.tokens = static_cast<std::int64_t>(capacity);
         shaper.tokenUpdated = now;
     } else if (now > shaper.tokenUpdated) {
-        const std::uint64_t elapsedMicros = (std::min)(
-            burstMs * 1000ull,
-            static_cast<std::uint64_t>((std::max)(0ll,
-                std::chrono::duration_cast<std::chrono::microseconds>(
-                    now - shaper.tokenUpdated).count())));
-        const std::uint64_t added = ((rate / 8ull) * elapsedMicros) / 1000000ull;
-        shaper.tokens = (std::min)(capacity, shaper.tokens + added);
-        shaper.tokenUpdated = now;
+        // Time is taken only for whole bytes, so a slow limit loses nothing to rounding.
+        const auto elapsed = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                (std::min)(now - shaper.tokenUpdated,
+                    std::chrono::steady_clock::duration(std::chrono::seconds(10)))).count());
+        const std::uint64_t added = static_cast<std::uint64_t>(
+            static_cast<double>(rate) / 8e9 * static_cast<double>(elapsed));
+        if (added != 0) {
+            shaper.tokens = (std::min)(static_cast<std::int64_t>(capacity),
+                shaper.tokens + static_cast<std::int64_t>(added));
+            shaper.tokenUpdated += std::chrono::nanoseconds(static_cast<std::int64_t>(
+                static_cast<double>(added) * 8e9 / static_cast<double>(rate)));
+            // A full bucket has no use for the time that is left over.
+            if (shaper.tokens == static_cast<std::int64_t>(capacity)) shaper.tokenUpdated = now;
+        }
     }
-    if (shaper.bytes != 0 || shaper.sending || shaper.tokens < packetLength) return false;
-    shaper.tokens -= packetLength;
+}
+
+// Lets a packet through at once when nothing waits in front of it and the shaper
+// has the allowance for it.
+bool TakeFastPath(ShaperQueue& shaper, std::uint64_t rate, std::size_t packetLength,
+    std::chrono::steady_clock::time_point now) {
+    RefillTokens(shaper, rate, gShaping.burstMs, now);
+    if (shaper.bytes != 0 || shaper.sending ||
+            shaper.tokens < static_cast<std::int64_t>(packetLength)) return false;
+    shaper.tokens -= static_cast<std::int64_t>(packetLength);
     // Immediate and queued sends spend the same allowance; counting them apart
     // would let traffic near the limit run well above it.
     shaper.nextSend = (std::max)(shaper.nextSend, now) + SendTime(packetLength, rate);
     return true;
+}
+
+// Policing: passes a packet while the allowance lasts, otherwise it has to be dropped.
+bool TakePoliced(ShaperQueue& shaper, std::uint64_t rate, std::size_t packetLength,
+    std::chrono::steady_clock::time_point now) {
+    RefillTokens(shaper, rate, gShaping.burstMs, now);
+    if (shaper.tokens <= 0) return false;
+    // Windows hands over up to 64 KB at once, which can be more than the whole
+    // allowance. It may go below zero; the packets after it pay that back.
+    shaper.tokens -= static_cast<std::int64_t>(packetLength);
+    return true;
+}
+
+std::vector<std::uint8_t> TakeBuffer() {
+    if (gFreeBuffers.empty()) return {};
+    std::vector<std::uint8_t> buffer = std::move(gFreeBuffers.back());
+    gFreeBuffers.pop_back();
+    return buffer;
+}
+
+void ReturnBuffer(std::vector<std::uint8_t>&& buffer) {
+    if (gFreeBuffers.size() < kMaxFreeBuffers && buffer.capacity() != 0 &&
+            buffer.capacity() <= kMaxFreeBufferBytes) gFreeBuffers.push_back(std::move(buffer));
 }
 
 // Makes room in a full shaper by dropping from its longest queue, so one large
@@ -934,6 +1062,7 @@ bool DropFromLongestFlow(ShaperQueue& shaper, std::uint64_t arrivingFlow) {
     if (longest == shaper.flows.end() || longest->first == arrivingFlow ||
             longest->second.packets.size() < 2) return false;
     const std::size_t droppedBytes = longest->second.packets.back().bytes.size();
+    ReturnBuffer(std::move(longest->second.packets.back().bytes));
     longest->second.packets.pop_back();
     longest->second.bytes -= droppedBytes;
     shaper.bytes -= droppedBytes;
@@ -942,19 +1071,113 @@ bool DropFromLongestFlow(ShaperQueue& shaper, std::uint64_t arrivingFlow) {
     return true;
 }
 
+// Sets the packet's "congestion experienced" mark. Returns false when its sender
+// does not support ECN, so the packet has to be dropped instead.
+bool MarkCongestion(std::vector<std::uint8_t>& bytes) {
+    if (bytes.size() >= 20 && (bytes[0] >> 4) == 4) {
+        if ((bytes[1] & 3u) == 0) return false;
+        const std::size_t headerLength = (bytes[0] & 0x0Fu) * 4u;
+        if (headerLength < 20 || headerLength > bytes.size()) return false;
+        bytes[1] |= 3u;
+        bytes[10] = bytes[11] = 0;
+        std::uint32_t sum = 0;
+        for (std::size_t index = 0; index < headerLength; index += 2) {
+            sum += (static_cast<std::uint32_t>(bytes[index]) << 8) | bytes[index + 1];
+        }
+        while (sum >> 16) sum = (sum & 0xFFFFu) + (sum >> 16);
+        const std::uint32_t checksum = ~sum & 0xFFFFu;
+        bytes[10] = static_cast<std::uint8_t>(checksum >> 8);
+        bytes[11] = static_cast<std::uint8_t>(checksum);
+        return true;
+    }
+    if (bytes.size() >= 40 && (bytes[0] >> 4) == 6) {
+        if ((bytes[1] & 0x30u) == 0) return false;
+        bytes[1] |= 0x30u;
+        return true;
+    }
+    return false;
+}
+
+// Works out PIE's drop chance for a flow (RFC 8033, section 4.2).
+void UpdatePie(FlowQueue& flow, std::chrono::steady_clock::time_point now) {
+    const auto period = std::chrono::milliseconds(gShaping.updateMs);
+    if (flow.pieUpdated.time_since_epoch().count() == 0) {
+        flow.pieUpdated = now;
+        flow.pieQuietUntil = now + std::chrono::milliseconds(gShaping.burstAllowanceMs);
+        return;
+    }
+    if (now - flow.pieUpdated < period) return;
+    const double target = gShaping.targetMs / 1000.0;
+    const double delay = flow.packets.empty() ? 0.0 :
+        std::chrono::duration<double>(now - flow.packets.front().enqueued).count();
+    double change = gShaping.alpha / 1000.0 * (delay - target) +
+        gShaping.beta / 1000.0 * (delay - flow.pieOldDelay);
+    // Small chances move in small steps, which keeps the controller stable.
+    if (flow.pieChance < 0.000001) change /= 2048;
+    else if (flow.pieChance < 0.00001) change /= 512;
+    else if (flow.pieChance < 0.0001) change /= 128;
+    else if (flow.pieChance < 0.001) change /= 32;
+    else if (flow.pieChance < 0.01) change /= 8;
+    else if (flow.pieChance < 0.1) change /= 2;
+    if (flow.pieChance >= 0.1) change = (std::min)(change, 0.02);
+    flow.pieChance += change;
+    if (delay == 0.0 && flow.pieOldDelay == 0.0) flow.pieChance *= 0.98;
+    flow.pieChance = (std::min)(1.0, (std::max)(0.0, flow.pieChance));
+    if (flow.pieChance == 0.0 && delay < target / 2 && flow.pieOldDelay < target / 2) {
+        flow.pieQuietUntil = now + std::chrono::milliseconds(gShaping.burstAllowanceMs);
+    }
+    flow.pieOldDelay = delay;
+    flow.pieUpdated = now;
+}
+
+bool PieShouldDrop(FlowQueue& flow, std::chrono::steady_clock::time_point now) {
+    UpdatePie(flow, now);
+    if (now < flow.pieQuietUntil) return false;
+    if ((flow.pieOldDelay < gShaping.targetMs / 2000.0 && flow.pieChance < 0.2) ||
+            flow.bytes <= kMaximumTransmissionUnit * 2u) return false;
+    if (flow.pieChance == 0.0) {
+        flow.pieAccumulated = 0;
+        return false;
+    }
+    // Spreads drops out: never two in quick succession, never a long lucky run.
+    flow.pieAccumulated += flow.pieChance;
+    if (flow.pieAccumulated < 0.85) return false;
+    static std::uint32_t random = 2463534242u;
+    random ^= random << 13;
+    random ^= random >> 17;
+    random ^= random << 5;
+    if (flow.pieAccumulated < 8.5 && random / 4294967296.0 >= flow.pieChance) return false;
+    flow.pieAccumulated = 0;
+    return true;
+}
+
+// Forgets flows that have been silent for a second.
+void SweepFlows(ShaperQueue& shaper, std::chrono::steady_clock::time_point now) {
+    shaper.swept = now;
+    for (auto current = shaper.flows.begin(); current != shaper.flows.end();) {
+        const FlowQueue& flow = current->second;
+        if (!flow.listed && flow.packets.empty() && 
+                now - flow.lastActive >= std::chrono::seconds(1)) {
+            current = shaper.flows.erase(current);
+        } else {
+            ++current;
+        }
+    }
+}
+
 // Returns true when a scheduler has to be woken for it.
 bool EnqueuePacket(ShaperQueue& shaper, std::uint64_t rate, QueuedPacket&& packet,
     std::chrono::steady_clock::time_point now) {
-    const std::uint64_t burstMs = gPacingBurstMs.load(std::memory_order_relaxed);
+    const std::uint64_t burstMs = gShaping.burstMs;
     const std::size_t length = packet.bytes.size();
-    const std::uint64_t flowKey = packet.flowKey;
+    const std::uint64_t flowKey = gShaping.FlowQueues() ? packet.flowKey : 0;
     const bool wasIdle = shaper.bytes == 0;
     shaper.rate = rate;
     if (shaper.nextSend.time_since_epoch().count() == 0 ||
             shaper.nextSend + std::chrono::milliseconds(burstMs) < now) {
         shaper.nextSend = now;
     }
-    const std::uint64_t bufferWindowMs = gBufferWindowMs.load(std::memory_order_relaxed);
+    const std::uint64_t bufferWindowMs = gShaping.bufferMs;
     if (shaper.limitRate != rate || shaper.limitWindowMs != bufferWindowMs) {
         const long double rateWindow = (static_cast<long double>(rate) / 8.0L) *
             (static_cast<long double>(bufferWindowMs) / 1000.0L);
@@ -976,8 +1199,31 @@ bool EnqueuePacket(ShaperQueue& shaper, std::uint64_t rate, QueuedPacket&& packe
         gDroppedPackets.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
+    if (shaper.flows.size() >= 1024u && now - shaper.swept >= std::chrono::seconds(1)) {
+        SweepFlows(shaper, now);
+    }
     FlowQueue& flow = shaper.flows[flowKey];
-    if (flow.packets.empty()) shaper.activeFlows.push_back(flowKey);
+    if (gShaping.discipline == Discipline::FqPie && PieShouldDrop(flow, now)) {
+        // Past a 10% chance even ECN traffic is dropped, as it is not backing off.
+        if (gShaping.ecn && flow.pieChance <= 0.1 && MarkCongestion(packet.bytes)) {
+            gMarkedPackets.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            gDroppedPackets.fetch_add(1, std::memory_order_relaxed);
+            gAqmDroppedPackets.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+    }
+    flow.lastActive = now;
+    if (!flow.listed) {
+        flow.listed = true;
+        flow.deficit = static_cast<std::int64_t>(gShaping.quantum);
+        shaper.newFlows.push_back(&flow);
+    }
+    gLastQueued = now;
+    if (!gFineTimer) {
+        gFineTimer = true;
+        timeBeginPeriod(1);
+    }
     gQueuedBytes += length;
     shaper.bytes += length;
     if (wasIdle) {
@@ -994,7 +1240,9 @@ bool EnqueuePacket(ShaperQueue& shaper, std::uint64_t rate, QueuedPacket&& packe
 }
 
 ShaperQueue& GlobalShaper(bool outbound) {
-    ShaperQueue& shaper = gShapers[outbound ? kGlobalUploadShaper : kGlobalDownloadShaper];
+    static ShaperQueue* const upload = &gShapers[kGlobalUploadShaper];
+    static ShaperQueue* const download = &gShapers[kGlobalDownloadShaper];
+    ShaperQueue& shaper = outbound ? *upload : *download;
     shaper.global = true;
     return shaper;
 }
@@ -1039,6 +1287,9 @@ void ReceiveLoop() {
         forwarded.clear();
         bool wakeScheduler = false;
         std::size_t parsedPackets = 0;
+        // One clock reading and one lock for the whole batch.
+        const auto now = std::chrono::steady_clock::now();
+        std::unique_lock<std::mutex> queueLock(gQueueMutex, std::defer_lock);
 
         const std::uint8_t* currentPacket = packets.data();
         UINT remaining = received;
@@ -1103,39 +1354,37 @@ void ReceiveLoop() {
                 continue;
             }
 
-            const auto now = std::chrono::steady_clock::now();
-            bool useFastPath = true;
-            {
-                std::lock_guard<std::mutex> lock(gQueueMutex);
-                auto hold = [&](ShaperQueue& shaper, std::uint64_t rate, bool globalPending) {
-                    useFastPath = false;
-                    QueuedPacket packet;
-                    packet.bytes.assign(currentPacket, currentPacket + packetLength);
-                    packet.address = address;
-                    packet.traffic = traffic;
-                    packet.flowKey = FlowHash(protocol, ip, ipv6, sourcePort,
-                        destinationPort, outbound);
-                    packet.globalPending = globalPending;
-                    if (EnqueuePacket(shaper, rate, std::move(packet), now)) {
-                        wakeScheduler = true;
-                    }
-                    gQueuedPolicyPackets.fetch_add(1, std::memory_order_relaxed);
-                };
-                if (appRate != 0) {
-                    ShaperQueue& shaper = gShapers[outbound ?
-                        route->uploadShaperKey : route->downloadShaperKey];
-                    if (!TakeFastPath(shaper, appRate, packetLength, now)) {
-                        hold(shaper, appRate, globalRate != 0);
-                    }
+            if (!queueLock.owns_lock()) queueLock.lock();
+            enum class Verdict { Send, Wait, Drop } verdict = Verdict::Send;
+            auto limit = [&](ShaperQueue& shaper, std::uint64_t rate, bool globalPending) {
+                if (gShaping.discipline == Discipline::Policer) {
+                    if (TakePoliced(shaper, rate, packetLength, now)) return;
+                    verdict = Verdict::Drop;
+                    gDroppedPackets.fetch_add(1, std::memory_order_relaxed);
+                    gAqmDroppedPackets.fetch_add(1, std::memory_order_relaxed);
+                    return;
                 }
-                if (useFastPath && globalRate != 0) {
-                    ShaperQueue& shaper = GlobalShaper(outbound);
-                    if (!TakeFastPath(shaper, globalRate, packetLength, now)) {
-                        hold(shaper, globalRate, false);
-                    }
-                }
+                if (TakeFastPath(shaper, rate, packetLength, now)) return;
+                verdict = Verdict::Wait;
+                QueuedPacket packet;
+                packet.bytes = TakeBuffer();
+                packet.bytes.assign(currentPacket, currentPacket + packetLength);
+                packet.address = address;
+                packet.traffic = traffic;
+                packet.flowKey = gShaping.FlowQueues() ? FlowHash(protocol, ip, ipv6,
+                    sourcePort, destinationPort, outbound, gShaping.perHost) : 0;
+                packet.globalPending = globalPending;
+                if (EnqueuePacket(shaper, rate, std::move(packet), now)) wakeScheduler = true;
+                gQueuedPolicyPackets.fetch_add(1, std::memory_order_relaxed);
+            };
+            if (appRate != 0) {
+                limit(outbound ? *route->uploadShaper : *route->downloadShaper, appRate,
+                    globalRate != 0);
             }
-            if (useFastPath) {
+            if (verdict == Verdict::Send && globalRate != 0) {
+                limit(GlobalShaper(outbound), globalRate, false);
+            }
+            if (verdict == Verdict::Send) {
                 gFastPathPackets.fetch_add(1, std::memory_order_relaxed);
                 CountDelivered(traffic, outbound, packetLength);
                 forwardPacket();
@@ -1143,6 +1392,7 @@ void ReceiveLoop() {
             currentPacket = static_cast<const std::uint8_t*>(nextPacket);
             remaining = nextLength;
         }
+        if (queueLock.owns_lock()) queueLock.unlock();
         if (!forwarded.empty()) {
             if (forwarded.size() == addressCount && parsedPackets == addressCount) {
                 SendBatch(packets.data(), received, addresses.data(), addressCount);
@@ -1169,11 +1419,11 @@ bool CoDelShouldDrop(FlowQueue& flow, std::chrono::steady_clock::time_point now)
     const QueuedPacket& packet = flow.packets.front();
     const bool queueIsShort = flow.bytes <= packet.bytes.size() + kMaximumTransmissionUnit;
     const auto target = std::chrono::milliseconds(
-        gCoDelTargetMs.load(std::memory_order_relaxed));
+        gShaping.targetMs);
     const auto interval = std::chrono::milliseconds(
-        gCoDelIntervalMs.load(std::memory_order_relaxed));
+        gShaping.intervalMs);
     const auto minimumDropSpacing = std::chrono::milliseconds(
-        gDropSpacingMs.load(std::memory_order_relaxed));
+        gShaping.dropSpacingMs);
     if (now - packet.enqueued < target || queueIsShort) {
         flow.firstAboveTarget = {};
         flow.dropping = false;
@@ -1205,37 +1455,53 @@ bool CoDelShouldDrop(FlowQueue& flow, std::chrono::steady_clock::time_point now)
     return true;
 }
 
+// Deficit round robin with new flows first (RFC 8290, section 4.2). With a single
+// queue this is plain first come, first served.
 bool TakeNextPacket(ShaperQueue& shaper,
     const std::chrono::steady_clock::time_point now, QueuedPacket& item) {
-    while (!shaper.activeFlows.empty()) {
-        const std::uint64_t flowKey = shaper.activeFlows.front();
-        shaper.activeFlows.pop_front();
-        auto current = shaper.flows.find(flowKey);
-        if (current == shaper.flows.end()) continue;
-        FlowQueue& flow = current->second;
-        while (gRunning.load() && CoDelShouldDrop(flow, now)) {
+    while (!shaper.newFlows.empty() || !shaper.oldFlows.empty()) {
+        const bool fromNew = !shaper.newFlows.empty();
+        std::deque<FlowQueue*>& list = fromNew ? shaper.newFlows : shaper.oldFlows;
+        FlowQueue& flow = *list.front();
+        if (flow.deficit <= 0) {
+            flow.deficit += static_cast<std::int64_t>(gShaping.quantum);
+            list.pop_front();
+            shaper.oldFlows.push_back(&flow);
+            continue;
+        }
+        while (gRunning.load() && gShaping.discipline == Discipline::FqCodel &&
+                CoDelShouldDrop(flow, now)) {
             QueuedPacket& dropped = flow.packets.front();
+            if (gShaping.ecn && MarkCongestion(dropped.bytes)) {
+                gMarkedPackets.fetch_add(1, std::memory_order_relaxed);
+                break;
+            }
             const std::size_t droppedBytes = dropped.bytes.size();
+            ReturnBuffer(std::move(dropped.bytes));
             flow.packets.pop_front();
             flow.bytes -= droppedBytes;
             shaper.bytes -= droppedBytes;
             gQueuedBytes -= droppedBytes;
             gDroppedPackets.fetch_add(1, std::memory_order_relaxed);
             gAqmDroppedPackets.fetch_add(1, std::memory_order_relaxed);
-            if (flow.packets.empty()) break;
         }
         if (flow.packets.empty()) {
-            shaper.flows.erase(current);
+            list.pop_front();
+            // A new flow that ran empty waits one turn among the old ones, so it
+            // cannot stay in front by sending a little at a time.
+            if (fromNew && !shaper.oldFlows.empty()) shaper.oldFlows.push_back(&flow);
+            else flow.listed = false;
             continue;
         }
+        if (gShaping.discipline == Discipline::FqPie) UpdatePie(flow, now);
         item = std::move(flow.packets.front());
         flow.packets.pop_front();
         const std::size_t sentBytes = item.bytes.size();
+        flow.lastActive = now;
+        flow.deficit -= static_cast<std::int64_t>(sentBytes);
         flow.bytes -= sentBytes;
         shaper.bytes -= sentBytes;
         gQueuedBytes -= sentBytes;
-        if (flow.packets.empty()) shaper.flows.erase(current);
-        else shaper.activeFlows.push_back(flowKey);
         return true;
     }
     return false;
@@ -1252,16 +1518,30 @@ void SchedulerLoop() {
     sendAddresses.reserve(kSchedulerBatchSize);
     while (gRunning.load() || gQueuedBytes != 0) {
         if (gQueuedBytes == 0) {
-            gQueueChanged.wait(lock, [] { return !gRunning.load() || gQueuedBytes != 0; });
+            const auto changed = [] { return !gRunning.load() || gQueuedBytes != 0; };
+            if (!gFineTimer) {
+                gQueueChanged.wait(lock, changed);
+            } else if (!gQueueChanged.wait_until(lock, gLastQueued + std::chrono::seconds(1),
+                    changed) && gFineTimer &&
+                    std::chrono::steady_clock::now() >= gLastQueued + std::chrono::seconds(1)) {
+                // Quiet for a second: give back the timer and the spare buffers.
+                gFineTimer = false;
+                timeEndPeriod(1);
+                std::vector<std::vector<std::uint8_t>>().swap(gFreeBuffers);
+                for (auto& [key, shaper] : gShapers) {
+                    shaper.newFlows.clear();
+                    shaper.oldFlows.clear();
+                    shaper.flows.clear();
+                }
+            }
             continue;
         }
         const auto now = std::chrono::steady_clock::now();
         auto selected = gShapers.end();
         auto due = (std::chrono::steady_clock::time_point::max)();
-        const auto pacingBurst = std::chrono::milliseconds(
-            gPacingBurstMs.load(std::memory_order_relaxed));
+        const auto pacingBurst = std::chrono::milliseconds(gShaping.burstMs);
         for (auto current = gShapers.begin(); current != gShapers.end(); ++current) {
-            if (current->second.activeFlows.empty() || current->second.sending) continue;
+            if (current->second.bytes == 0 || current->second.sending) continue;
             auto candidate = current->second.nextSend;
             if (candidate.time_since_epoch().count() == 0 || !gRunning.load()) {
                 candidate = now;
@@ -1284,7 +1564,15 @@ void SchedulerLoop() {
             continue;
         }
         if (gRunning.load() && due > now) {
+            if (gTimerActive && gTimerDue <= due) {
+                gQueueChanged.wait(lock);
+                continue;
+            }
+            const std::uint64_t owner = ++gTimerOwner;
+            gTimerActive = true;
+            gTimerDue = due;
             gQueueChanged.wait_until(lock, due);
+            if (gTimerOwner == owner) gTimerActive = false;
             continue;
         }
 
@@ -1335,7 +1623,13 @@ void SchedulerLoop() {
         shaper.sending = true;
         gSchedulerBatches.fetch_add(1, std::memory_order_relaxed);
         gScheduledPackets.fetch_add(sendItems.size(), std::memory_order_relaxed);
+        // Someone else has to time the other shapers while this thread sends.
+        bool othersWaiting = false;
+        for (const auto& [key, other] : gShapers) {
+            if (&other != &shaper && other.bytes != 0 && !other.sending) othersWaiting = true;
+        }
         lock.unlock();
+        if (othersWaiting) gQueueChanged.notify_one();
         sendBytes.clear();
         sendAddresses.clear();
         for (const auto& item : sendItems) {
@@ -1348,9 +1642,13 @@ void SchedulerLoop() {
         }
         lock.lock();
         shaper.sending = false;
-        // This thread loops straight back to the scheduler, so one other
-        // waiter is enough to pick up any shaper that became due meanwhile.
-        gQueueChanged.notify_one();
+        for (auto& item : sendItems) ReturnBuffer(std::move(item.bytes));
+        // This thread loops straight back to the scheduler and times whatever
+        // is still waiting, so nobody else has to wake up.
+    }
+    if (gFineTimer) {
+        gFineTimer = false;
+        timeEndPeriod(1);
     }
     // Stopping with packets still queued: whoever sends the last one has to
     // release the workers still waiting for more.
@@ -1388,6 +1686,76 @@ void StopEngine() {
     gCaptureRequestChanged.notify_all();
     { std::lock_guard<std::mutex> lock(gQueueMutex); }
     gQueueChanged.notify_all();
+    if (gStopEvent != nullptr) SetEvent(gStopEvent);
+}
+
+// "CONFIG" followed by tab-separated key=value pairs. Anything left out keeps the
+// type's standard value, and every number is held to a range the engine can work with.
+std::string Configure(const std::string& text) {
+    Shaping updated;
+    std::istringstream input(text);
+    std::string field;
+    while (std::getline(input, field, '\t')) {
+        const std::size_t equals = field.find('=');
+        if (equals == std::string::npos) {
+            return "{\"ok\":false,\"error\":\"Invalid packet engine configuration.\"}";
+        }
+        const std::string key = field.substr(0, equals);
+        const std::string value = field.substr(equals + 1);
+        if (key == "type") {
+            bool known = false;
+            for (const DisciplineName& entry : kDisciplines) {
+                if (value == entry.key) {
+                    updated.discipline = entry.discipline;
+                    known = true;
+                }
+            }
+            if (!known) return "{\"ok\":false,\"error\":\"Unknown limiting type.\"}";
+            continue;
+        }
+        std::uint64_t number = 0;
+        try {
+            number = std::stoull(value);
+        } catch (...) {
+            return "{\"ok\":false,\"error\":\"Invalid packet engine configuration.\"}";
+        }
+        const auto within = [number](std::uint64_t low, std::uint64_t high) {
+            return (std::max)(low, (std::min)(high, number));
+        };
+        if (key == "target") updated.targetMs = within(1, 500);
+        else if (key == "interval") updated.intervalMs = within(20, 30000);
+        else if (key == "spacing") updated.dropSpacingMs = within(1, 15000);
+        else if (key == "update") updated.updateMs = within(5, 500);
+        else if (key == "alpha") updated.alpha = within(1, 2000);
+        else if (key == "beta") updated.beta = within(10, 20000);
+        else if (key == "allowance") updated.burstAllowanceMs = within(0, 5000);
+        else if (key == "quantum") updated.quantum = within(300, 65536);
+        else if (key == "host") updated.perHost = number != 0;
+        else if (key == "ecn") updated.ecn = number != 0;
+        else if (key == "burst") updated.burstMs = within(1, 1000);
+        else if (key == "buffer") updated.bufferMs = within(20, 10000);
+    }
+    // A shaper's burst is its pacing step; only policing needs a deep allowance.
+    if (updated.discipline != Discipline::Policer) {
+        updated.burstMs = (std::min)(updated.burstMs, std::uint64_t{50});
+    }
+    {
+        std::lock_guard<std::mutex> lock(gQueueMutex);
+        const bool release = updated.discipline == Discipline::Policer &&
+            gShaping.discipline != Discipline::Policer;
+        gShaping = updated;
+        for (auto& [key, shaper] : gShapers) {
+            shaper.tokenUpdated = {};
+            if (release && shaper.bytes != 0) {
+                // Policing keeps no queue: what is waiting leaves now.
+                shaper.rate = 0;
+                shaper.nextSend = {};
+                shaper.batchReady = {};
+            }
+        }
+    }
+    gQueueChanged.notify_all();
+    return "{\"ok\":true}";
 }
 
 std::string TrafficResponse() {
@@ -1432,9 +1800,9 @@ std::string HandleCommand(const std::string& command) {
         const auto now = std::chrono::steady_clock::now();
         auto longestWait = std::chrono::steady_clock::duration::zero();
         for (const auto& [key, shaper] : gShapers) {
-            activeFlows += shaper.flows.size();
             for (const auto& [flowKey, flow] : shaper.flows) {
                 if (!flow.packets.empty()) {
+                    ++activeFlows;
                     longestWait = (std::max)(longestWait,
                         now - flow.packets.front().enqueued);
                 }
@@ -1451,7 +1819,9 @@ std::string HandleCommand(const std::string& command) {
         const bool captureFallback = gCaptureFallback.load(std::memory_order_relaxed);
         const char* captureMode = captureFallback ? "fallback-all" :
             (captureGlobal ? "whole-pc" : (captureActive ? "policy-flows" : "idle"));
-        return "{\"ok\":true,\"running\":true,\"backend\":\"WinDivert 2.2.2\",\"queueMode\":\"FQ-CoDel\",\"policies\":" +
+        return "{\"ok\":true,\"running\":true,\"backend\":\"WinDivert 2.2.2\",\"queueMode\":\"" +
+            std::string(NameOf(gShaping.discipline).title) + "\",\"shapingType\":\"" +
+            NameOf(gShaping.discipline).key + "\",\"policies\":" +
             std::to_string(gPolicies.size()) + ",\"queuedBytes\":" + std::to_string(gQueuedBytes) +
             ",\"captureMode\":\"" + captureMode + "\"" +
             ",\"captureActive\":" + (captureActive ? "true" : "false") +
@@ -1500,38 +1870,21 @@ std::string HandleCommand(const std::string& command) {
             ",\"averageSchedulerBatchSize\":" +
             std::to_string(schedulerBatches == 0 ? 0 :
                 scheduledPackets / schedulerBatches) +
-            ",\"coDelTargetMs\":" + std::to_string(gCoDelTargetMs.load()) +
-            ",\"coDelIntervalMs\":" + std::to_string(gCoDelIntervalMs.load()) +
-            ",\"dropSpacingMs\":" + std::to_string(gDropSpacingMs.load()) +
-            ",\"pacingBurstMs\":" + std::to_string(gPacingBurstMs.load()) +
-            ",\"bufferWindowMs\":" + std::to_string(gBufferWindowMs.load()) +
+            ",\"markedPackets\":" +
+            std::to_string(gMarkedPackets.load(std::memory_order_relaxed)) +
+            ",\"targetMs\":" + std::to_string(
+                gShaping.discipline == Discipline::FqCodel ||
+                    gShaping.discipline == Discipline::FqPie ? gShaping.targetMs : 0) +
+            ",\"burstMs\":" + std::to_string(gShaping.burstMs) +
+            ",\"bufferMs\":" + std::to_string(
+                gShaping.discipline == Discipline::Policer ? 0 : gShaping.bufferMs) +
             ",\"observedFlows\":" + std::to_string(gObservedFlows.load(std::memory_order_relaxed)) +
             ",\"payloadPackets\":" + std::to_string(gPayloadPackets.load(std::memory_order_relaxed)) +
             ",\"mappedPackets\":" + std::to_string(gMappedPackets.load(std::memory_order_relaxed)) +
             ",\"policyMatchedPackets\":" + std::to_string(gPolicyMatchedPackets.load(std::memory_order_relaxed)) + "}";
     }
     if (command == "TRAFFIC") return TrafficResponse();
-    if (command.rfind("CONFIG\t", 0) == 0) {
-        std::istringstream input(command.substr(7));
-        std::string token;
-        std::uint64_t values[5]{};
-        try {
-            for (std::size_t index = 0; index < 5; ++index) {
-                if (!std::getline(input, token, '\t')) {
-                    return "{\"ok\":false,\"error\":\"Incomplete packet engine configuration.\"}";
-                }
-                values[index] = std::stoull(token);
-            }
-        } catch (...) {
-            return "{\"ok\":false,\"error\":\"Invalid packet engine configuration.\"}";
-        }
-        gCoDelTargetMs.store((std::max)(1ull, (std::min)(100ull, values[0])));
-        gCoDelIntervalMs.store((std::max)(100ull, (std::min)(30000ull, values[1])));
-        gDropSpacingMs.store((std::max)(50ull, (std::min)(15000ull, values[2])));
-        gPacingBurstMs.store((std::max)(1ull, (std::min)(25ull, values[3])));
-        gBufferWindowMs.store((std::max)(100ull, (std::min)(10000ull, values[4])));
-        return "{\"ok\":true}";
-    }
+    if (command.rfind("CONFIG\t", 0) == 0) return Configure(command.substr(7));
     if (command.rfind("SYNC\t", 0) == 0) {
         std::string error;
         if (!LoadPolicies(Utf8ToWide(command.substr(5)), error)) {
@@ -1617,9 +1970,9 @@ void PipeLoop() {
 void ParentLoop(DWORD parentProcessId) {
     HANDLE parent = OpenProcess(SYNCHRONIZE, FALSE, parentProcessId);
     if (parent == nullptr) return;
-    while (gRunning.load()) {
-        const DWORD result = WaitForSingleObject(parent, 250);
-        if (result == WAIT_TIMEOUT) continue;
+    {
+        const HANDLE waits[] = {parent, gStopEvent};
+        const DWORD result = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
         if (result == WAIT_OBJECT_0 && gRunning.load()) {
             if (WaitNamedPipeW(kPipeName, 2000)) {
                 HANDLE pipe = CreateFileW(kPipeName, GENERIC_READ | GENERIC_WRITE, 0,
@@ -1633,7 +1986,6 @@ void ParentLoop(DWORD parentProcessId) {
                 }
             }
         }
-        break;
     }
     CloseHandle(parent);
 }
@@ -1703,7 +2055,7 @@ void UnloadOwnedDriver() {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc >= 2 && std::wstring(argv[1]) == L"--version") {
-        std::cout << "Pulse Network Engine 1.0.0 (WinDivert 2.2.2, FQ-CoDel)\n";
+        std::cout << "Pulse Network Engine 1.1.0 (WinDivert 2.2.2)\n";
         return 0;
     }
     if (argc >= 3 && std::wstring(argv[1]) == L"--validate-policies") {
@@ -1737,6 +2089,7 @@ int wmain(int argc, wchar_t** argv) {
         std::cerr << loadError << "\n";
         return 3;
     }
+    gStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     DWORD errorCode = ERROR_SUCCESS;
     if (!StartEngine(errorCode)) {
         std::cerr << "WinDivert could not start (Windows error " << errorCode << ").\n";
@@ -1757,10 +2110,6 @@ int wmain(int argc, wchar_t** argv) {
         return static_cast<int>(captureError == 0 ? 4 : captureError);
     }
 
-    // Shaped traffic is paced in millisecond steps. The default 15.6 ms
-    // timer makes timed waits overshoot, so schedulers would otherwise have to
-    // be woken by every received batch to keep up.
-    timeBeginPeriod(1);
     std::thread captureThread(CaptureManagerLoop);
     std::thread flowThread(FlowLoop);
     std::vector<std::thread> receiveThreads;
@@ -1790,7 +2139,6 @@ int wmain(int argc, wchar_t** argv) {
         WinDivertClose(gFlowHandle);
         gFlowHandle = INVALID_HANDLE_VALUE;
     }
-    timeEndPeriod(1);
     UnloadOwnedDriver();
     return 0;
 }

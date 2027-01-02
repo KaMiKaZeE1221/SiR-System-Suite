@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.7 - 2027-01-02
+
+- **Five ways to limit bandwidth.** Settings → Network → Network Control has a new **Bandwidth limiting** card. Besides FQ-CoDel you can now choose **FQ-PIE**, **Fair queueing**, **Token bucket** or **Policing**. The choice applies to the global limit and to every per-app limit, and takes effect right away.
+- **Every setting of each type can be changed**, from the delay target and reaction time to the burst and queue size, sharing by remote address, and marking packets instead of dropping them (ECN). Point at a setting to see what it does, or use its **Learn more** link to open our own guide to it, written in plain language. Each limiting type also has an advanced document for those who want the details. Each type has three ready-made profiles and remembers its own values.
+- **Graphs keep going on every page.** The packet engine graphs used to stop while another page was open. They now pause only while the suite is minimized, or closed to the tray.
+- **Network Control is lighter.** In a benchmark with a stand-in for the driver, the packet engine used about 63% less processor time holding traffic to a 500 Mbps limit, and about 10% less when nothing had to wait. The app no longer starts PowerShell to check the driver, and only works the connection list out again when it changes.
+- **Updated components.** The libraries the suite is built with are at their latest stable versions, apart from a few that other libraries hold back. The frame limiter no longer uses a pre-release library: it now uses MinHook.
+
 ## 0.2.6 - 2027-01-02
 
 - **Global bandwidth limit.** System → Network Control has a new **Global bandwidth limit**: one download and one upload cap for everything on this PC, with its own on/off switch. It works together with per-app limits: an app with its own limit keeps it and shares the global limit with the rest. It can include your local network or leave it at full speed. Connections take turns, so a big download should not hold up a game or a call while the limit is reached.

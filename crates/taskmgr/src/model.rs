@@ -549,11 +549,13 @@ pub struct DriverStatus {
     pub scheduler_workers: f64,
     pub average_batch_size: f64,
     pub average_scheduler_batch_size: f64,
-    pub codel_target_ms: f64,
+    pub marked_packets: f64,
+    pub target_ms: f64,
+    pub burst_ms: f64,
+    pub buffer_ms: f64,
     pub upload_bytes: f64,
     pub download_bytes: f64,
     pub queue_delay_ms: f64,
-    pub aqm_profile: String,
     pub download_shaping: bool,
 }
 

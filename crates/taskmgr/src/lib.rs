@@ -5,6 +5,7 @@
 pub const PART_VERSION: &str = env!("CARGO_PKG_VERSION");
 mod app;
 mod backend;
+mod engine_sampler;
 mod gpu;
 mod icons;
 mod model;
@@ -12,6 +13,7 @@ mod network;
 mod platform;
 mod ps;
 mod settings;
+mod shaping;
 mod telemetry;
 mod theme;
 mod ui_engine;

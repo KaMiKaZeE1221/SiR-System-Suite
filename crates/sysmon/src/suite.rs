@@ -410,7 +410,7 @@ impl NativeMonitorApp {
         if let Some(view) = page.latency_view() {
             self.latency.app.open_view(view, ctx);
         }
-        self.tasks.set_visible(self.part == Part::Tasks && !self.window_hidden);
+        self.tasks.set_visible(self.part == Part::Tasks && !self.window_hidden, self.window_hidden);
         if self.suite_state.page != page {
             bus::log::debug("Suite", format!("Opened {}", page.nav().1));
         }
