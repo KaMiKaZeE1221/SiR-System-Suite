@@ -14,6 +14,7 @@ mod ps;
 mod settings;
 mod telemetry;
 mod theme;
+mod ui_engine;
 mod ui_modals;
 mod ui_network;
 mod ui_pages;

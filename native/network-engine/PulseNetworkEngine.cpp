@@ -69,6 +69,22 @@ struct Policy {
     std::uint64_t downloadBps = 0;
 };
 
+// A limit on everything this PC sends and receives. It is a second stage after
+// the per-application shapers: a managed app's packets pass its own cap first and
+// then share this one with the rest of the traffic.
+struct GlobalLimit {
+    std::uint64_t uploadBps = 0;
+    std::uint64_t downloadBps = 0;
+    bool includeLan = true;
+
+    bool Active() const { return uploadBps != 0 || downloadBps != 0; }
+    std::uint64_t Rate(bool outbound) const { return outbound ? uploadBps : downloadBps; }
+};
+
+constexpr char kGlobalPolicyKey[] = "*";
+constexpr char kGlobalUploadShaper[] = "*|up";
+constexpr char kGlobalDownloadShaper[] = "*|down";
+
 struct TrafficStat;
 
 struct QueuedPacket {
@@ -78,6 +94,10 @@ struct QueuedPacket {
     // Counted when the packet is actually delivered, so the reported rate is
     // what the application receives after shaping, not what reached the NIC.
     TrafficStat* traffic = nullptr;
+    std::uint64_t flowKey = 0;
+    // Set while the packet waits for its application's cap and still has to pass
+    // the whole-PC limit afterwards.
+    bool globalPending = false;
 };
 
 struct FlowQueue {
@@ -101,6 +121,7 @@ struct ShaperQueue {
     std::uint64_t tokens = 0;
     std::uint64_t tokenCapacity = 0;
     bool sending = false;
+    bool global = false;
     std::unordered_map<std::uint64_t, FlowQueue> flows;
     std::deque<std::uint64_t> activeFlows;
 };
@@ -127,8 +148,13 @@ std::atomic<std::size_t> gCaptureFilterBytes{0};
 std::atomic<std::uint64_t> gCaptureRebuildFailures{0};
 std::atomic<bool> gCaptureActive{false};
 std::atomic<bool> gCaptureFallback{false};
+std::atomic<bool> gCaptureGlobal{false};
+// Payload traffic delivered through the engine since it started.
+std::atomic<std::uint64_t> gDeliveredUploadBytes{0};
+std::atomic<std::uint64_t> gDeliveredDownloadBytes{0};
 std::shared_mutex gPolicyMutex;
 std::unordered_map<std::string, Policy> gPolicies;
+GlobalLimit gGlobalLimit;
 std::atomic<std::uint64_t> gPolicyGeneration{1};
 std::shared_mutex gFlowMutex;
 std::unordered_map<std::string, std::string> gFlowPaths;
@@ -239,6 +265,7 @@ bool LoadPolicies(const std::wstring& filePath, std::string& error) {
         return false;
     }
     std::unordered_map<std::string, Policy> updated;
+    GlobalLimit globalLimit;
     std::string line;
     while (std::getline(input, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -252,6 +279,15 @@ bool LoadPolicies(const std::wstring& filePath, std::string& error) {
             Policy policy;
             policy.uploadBps = std::stoull(line.substr(first + 1, second - first - 1));
             policy.downloadBps = std::stoull(line.substr(second + 1));
+            if (path == kGlobalPolicyKey) {
+                // <"*">  <upload>  <download>  <1 = local network counts too>
+                globalLimit.uploadBps = policy.uploadBps;
+                globalLimit.downloadBps = policy.downloadBps;
+                const std::size_t third = line.find('\t', second + 1);
+                globalLimit.includeLan = third == std::string::npos ||
+                    line.compare(third + 1, std::string::npos, "0") != 0;
+                continue;
+            }
             if (policy.uploadBps != 0 || policy.downloadBps != 0) updated[path] = policy;
         } catch (...) {
             continue;
@@ -260,8 +296,21 @@ bool LoadPolicies(const std::wstring& filePath, std::string& error) {
     {
         std::unique_lock<std::shared_mutex> lock(gPolicyMutex);
         gPolicies = std::move(updated);
+        gGlobalLimit = globalLimit;
         gPolicyGeneration.fetch_add(1, std::memory_order_release);
     }
+    {
+        // Packets already waiting follow the new limit; a removed one lets them go.
+        std::lock_guard<std::mutex> lock(gQueueMutex);
+        for (const bool outbound : {true, false}) {
+            const auto shaper = gShapers.find(outbound ?
+                kGlobalUploadShaper : kGlobalDownloadShaper);
+            if (shaper == gShapers.end()) continue;
+            shaper->second.rate = globalLimit.Rate(outbound);
+            shaper->second.nextSend = {};
+        }
+    }
+    gQueueChanged.notify_all();
     return true;
 }
 
@@ -396,15 +445,20 @@ struct CaptureRoute {
 
 using CaptureRouteMap = std::unordered_map<std::uint32_t, CaptureRoute>;
 
+struct CaptureState {
+    CaptureRouteMap routes;
+    GlobalLimit global;
+};
+
 struct CaptureFilter {
     std::string expression = "false";
     std::size_t portCount = 0;
-    std::shared_ptr<const CaptureRouteMap> routes =
-        std::make_shared<const CaptureRouteMap>();
+    std::shared_ptr<const CaptureState> state =
+        std::make_shared<const CaptureState>();
 };
 
-std::shared_ptr<const CaptureRouteMap> gCaptureRoutes =
-    std::make_shared<const CaptureRouteMap>();
+std::shared_ptr<const CaptureState> gCaptureState =
+    std::make_shared<const CaptureState>();
 
 std::uint32_t CaptureRouteKey(UINT8 protocol, UINT16 port) {
     return (static_cast<std::uint32_t>(protocol) << 16u) | port;
@@ -459,10 +513,60 @@ std::string PortFilterClause(const char* protocol,
         std::string(protocol) + " and (" + directions + ')';
 }
 
+// Local networks, link-local, multicast and broadcast: the addresses a whole-PC
+// limit leaves alone when it covers internet traffic only. IsLocalRemote() applies
+// the same ranges to captured packets.
+std::string InternetAddressTest(const char* field) {
+    const std::string v4 = std::string("ip.") + field;
+    const std::string v6 = std::string("ipv6.") + field;
+    return "(ip ? (" + v4 + " < 224.0.0.0"
+        " and (" + v4 + " < 10.0.0.0 or " + v4 + " > 10.255.255.255)"
+        " and (" + v4 + " < 127.0.0.0 or " + v4 + " > 127.255.255.255)"
+        " and (" + v4 + " < 169.254.0.0 or " + v4 + " > 169.254.255.255)"
+        " and (" + v4 + " < 172.16.0.0 or " + v4 + " > 172.31.255.255)"
+        " and (" + v4 + " < 192.168.0.0 or " + v4 + " > 192.168.255.255))"
+        " : " + v6 + " < fc00::)";
+}
+
+bool IsLocalRemote(const WINDIVERT_IPHDR* ip, const WINDIVERT_IPV6HDR* ipv6,
+    bool outbound) {
+    if (ip != nullptr) {
+        const std::uint32_t remote = ntohl(outbound ? ip->DstAddr : ip->SrcAddr);
+        return remote >= 0xE0000000u || (remote >> 24) == 10u ||
+            (remote >> 24) == 127u || (remote >> 16) == 0xA9FEu ||
+            (remote >> 20) == 0xAC1u || (remote >> 16) == 0xC0A8u;
+    }
+    if (ipv6 != nullptr) {
+        const auto* remote = reinterpret_cast<const std::uint8_t*>(
+            outbound ? ipv6->DstAddr : ipv6->SrcAddr);
+        return remote[0] >= 0xFCu;
+    }
+    return true;
+}
+
+// Everything the whole-PC limit applies to. Without `includeLan` local traffic
+// never leaves the kernel.
+std::string GlobalFilterClause(const GlobalLimit& limit) {
+    std::string directions;
+    for (const bool outbound : {true, false}) {
+        if (limit.Rate(outbound) == 0) continue;
+        if (!directions.empty()) directions += " or ";
+        directions += outbound ? "(outbound" : "(inbound";
+        if (!limit.includeLan) {
+            directions += " and " + InternetAddressTest(outbound ? "DstAddr" : "SrcAddr");
+        }
+        directions += ')';
+    }
+    return directions.empty() ? std::string{} :
+        "!loopback and (tcp or udp) and (" + directions + ')';
+}
+
 CaptureFilter BuildCaptureFilter() {
     std::unordered_map<std::string, Policy> managedPolicies;
+    GlobalLimit globalLimit;
     {
         std::shared_lock<std::shared_mutex> lock(gPolicyMutex);
+        globalLimit = gGlobalLimit;
         managedPolicies.reserve(gPolicies.size());
         for (const auto& [path, policy] : gPolicies) {
             if (policy.uploadBps != 0 || policy.downloadBps != 0) {
@@ -470,7 +574,11 @@ CaptureFilter BuildCaptureFilter() {
             }
         }
     }
-    if (managedPolicies.empty()) return {};
+    if (managedPolicies.empty() && !globalLimit.Active()) return {};
+    // A direction the whole-PC limit captures completely needs no port tests, so
+    // the filter stays the same while connections come and go.
+    const bool portUploads = globalLimit.uploadBps == 0 || !globalLimit.includeLan;
+    const bool portDownloads = globalLimit.downloadBps == 0 || !globalLimit.includeLan;
 
     std::unordered_set<UINT16> tcpUploadSet;
     std::unordered_set<UINT16> tcpDownloadSet;
@@ -489,11 +597,11 @@ CaptureFilter BuildCaptureFilter() {
             routeOwners.insert_or_assign(CaptureRouteKey(protocol, port),
                 std::make_pair(path, policy));
             if (protocol == IPPROTO_TCP) {
-                if (policy.uploadBps != 0) tcpUploadSet.insert(port);
-                if (policy.downloadBps != 0) tcpDownloadSet.insert(port);
+                if (policy.uploadBps != 0 && portUploads) tcpUploadSet.insert(port);
+                if (policy.downloadBps != 0 && portDownloads) tcpDownloadSet.insert(port);
             } else {
-                if (policy.uploadBps != 0) udpUploadSet.insert(port);
-                if (policy.downloadBps != 0) udpDownloadSet.insert(port);
+                if (policy.uploadBps != 0 && portUploads) udpUploadSet.insert(port);
+                if (policy.downloadBps != 0 && portDownloads) udpDownloadSet.insert(port);
             }
         }
     }
@@ -509,19 +617,24 @@ CaptureFilter BuildCaptureFilter() {
     const std::vector<UINT16> udpDownload = sortedPorts(udpDownloadSet);
     const std::string tcp = PortFilterClause("tcp", tcpUpload, tcpDownload);
     const std::string udp = PortFilterClause("udp", udpUpload, udpDownload);
-    auto routes = std::make_shared<CaptureRouteMap>();
-    routes->reserve(routeOwners.size());
+    auto state = std::make_shared<CaptureState>();
+    state->global = globalLimit;
+    state->routes.reserve(routeOwners.size());
     for (const auto& [key, owner] : routeOwners) {
-        routes->emplace(key, CaptureRoute{
+        state->routes.emplace(key, CaptureRoute{
             owner.first, owner.first + "|up", owner.first + "|down",
             owner.second, GetTrafficStat(owner.first)});
     }
     CaptureFilter result;
-    result.portCount = routes->size();
-    result.routes = std::move(routes);
-    if (!tcp.empty() && !udp.empty()) result.expression = '(' + tcp + ") or (" + udp + ')';
-    else if (!tcp.empty()) result.expression = tcp;
-    else if (!udp.empty()) result.expression = udp;
+    result.portCount = state->routes.size();
+    result.state = std::move(state);
+    std::string expression;
+    for (const std::string& clause : {GlobalFilterClause(globalLimit), tcp, udp}) {
+        if (clause.empty()) continue;
+        if (!expression.empty()) expression += " or ";
+        expression += '(' + clause + ')';
+    }
+    if (!expression.empty()) result.expression = std::move(expression);
     return result;
 }
 
@@ -552,7 +665,20 @@ void ReturnNetworkHandle(HANDLE handle) {
     }
 }
 
+// Only the capture manager (and start-up, before it runs) installs filters.
+std::string gInstalledExpression;
+
 bool InstallCaptureFilter(const CaptureFilter& filter, DWORD& errorCode) {
+    if (filter.expression == gInstalledExpression &&
+            !gCaptureFallback.load(std::memory_order_relaxed)) {
+        // Same packets, only different owners or rates: keep the open handle.
+        std::atomic_store_explicit(&gCaptureState, filter.state,
+            std::memory_order_release);
+        gCapturePortCount.store(filter.portCount, std::memory_order_relaxed);
+        gCaptureActive.store(filter.portCount != 0, std::memory_order_relaxed);
+        gCaptureGlobal.store(filter.state->global.Active(), std::memory_order_relaxed);
+        return true;
+    }
     bool fallback = false;
     HANDLE replacement = WinDivertOpen(filter.expression.c_str(),
         WINDIVERT_LAYER_NETWORK, 0, 0);
@@ -572,15 +698,17 @@ bool InstallCaptureFilter(const CaptureFilter& filter, DWORD& errorCode) {
     HANDLE previous = INVALID_HANDLE_VALUE;
     {
         std::lock_guard<std::mutex> lock(gNetworkHandleMutex);
-        std::atomic_store_explicit(&gCaptureRoutes, filter.routes,
+        std::atomic_store_explicit(&gCaptureState, filter.state,
             std::memory_order_release);
         previous = gNetworkHandle;
         gNetworkHandle = replacement;
         gCapturePortCount.store(filter.portCount, std::memory_order_relaxed);
         gCaptureFilterBytes.store(filter.expression.size(), std::memory_order_relaxed);
         gCaptureActive.store(filter.portCount != 0, std::memory_order_relaxed);
+        gCaptureGlobal.store(filter.state->global.Active(), std::memory_order_relaxed);
         gCaptureFallback.store(fallback, std::memory_order_relaxed);
     }
+    gInstalledExpression = filter.expression;
     if (previous != INVALID_HANDLE_VALUE) {
         WinDivertShutdown(previous, WINDIVERT_SHUTDOWN_RECV);
         std::unique_lock<std::mutex> lock(gNetworkHandleMutex);
@@ -726,9 +854,149 @@ std::uint64_t FlowHash(UINT8 protocol, const WINDIVERT_IPHDR* ip,
 }
 
 void CountDelivered(TrafficStat* traffic, bool outbound, std::uint64_t bytes) {
+    (outbound ? gDeliveredUploadBytes : gDeliveredDownloadBytes).fetch_add(
+        bytes, std::memory_order_relaxed);
     if (traffic == nullptr) return;
     if (outbound) traffic->uploadBytes.fetch_add(bytes, std::memory_order_relaxed);
     else traffic->downloadBytes.fetch_add(bytes, std::memory_order_relaxed);
+}
+
+// A VPN carries the same data twice on this PC: once inside its tunnel adapter and
+// once, encrypted, on the real one. Only the real one counts toward the whole-PC
+// limit, otherwise a VPN would run at half the chosen speed.
+bool IsTunnelInterface(UINT32 index) {
+    struct Entry {
+        bool tunnel = false;
+        std::chrono::steady_clock::time_point checked;
+    };
+    static std::unordered_map<UINT32, Entry> cache; // receive thread only
+    const auto now = std::chrono::steady_clock::now();
+    const auto known = cache.find(index);
+    if (known != cache.end() && now - known->second.checked < std::chrono::seconds(30)) {
+        return known->second.tunnel;
+    }
+    MIB_IF_ROW2 row{};
+    row.InterfaceIndex = index;
+    const bool tunnel = GetIfEntry2(&row) == NO_ERROR &&
+        (row.Type == IF_TYPE_TUNNEL || row.Type == IF_TYPE_PROP_VIRTUAL);
+    cache[index] = Entry{tunnel, now};
+    return tunnel;
+}
+
+std::chrono::nanoseconds SendTime(std::size_t bytes, std::uint64_t rate) {
+    return std::chrono::nanoseconds((std::max)(1ull,
+        (static_cast<std::uint64_t>(bytes) * 8000000000ull + rate - 1ull) / rate));
+}
+
+// The functions below run with gQueueMutex held.
+
+// Lets a packet through at once when nothing waits in front of it and the shaper
+// has the allowance for it.
+bool TakeFastPath(ShaperQueue& shaper, std::uint64_t rate, std::size_t packetLength,
+    std::chrono::steady_clock::time_point now) {
+    const std::uint64_t burstMs = gPacingBurstMs.load(std::memory_order_relaxed);
+    const std::uint64_t capacity = (std::max)(
+        static_cast<std::uint64_t>(kMaximumTransmissionUnit),
+        ((rate / 8ull) * burstMs) / 1000ull);
+    if (shaper.rate != rate || shaper.tokenCapacity != capacity ||
+            shaper.tokenUpdated.time_since_epoch().count() == 0) {
+        shaper.rate = rate;
+        shaper.tokenCapacity = capacity;
+        shaper.tokens = capacity;
+        shaper.tokenUpdated = now;
+    } else if (now > shaper.tokenUpdated) {
+        const std::uint64_t elapsedMicros = (std::min)(
+            burstMs * 1000ull,
+            static_cast<std::uint64_t>((std::max)(0ll,
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    now - shaper.tokenUpdated).count())));
+        const std::uint64_t added = ((rate / 8ull) * elapsedMicros) / 1000000ull;
+        shaper.tokens = (std::min)(capacity, shaper.tokens + added);
+        shaper.tokenUpdated = now;
+    }
+    if (shaper.bytes != 0 || shaper.sending || shaper.tokens < packetLength) return false;
+    shaper.tokens -= packetLength;
+    // Immediate and queued sends spend the same allowance; counting them apart
+    // would let traffic near the limit run well above it.
+    shaper.nextSend = (std::max)(shaper.nextSend, now) + SendTime(packetLength, rate);
+    return true;
+}
+
+// Makes room in a full shaper by dropping from its longest queue, so one large
+// download cannot push out everyone else's packets. Returns false when the
+// arriving packet belongs to that queue and should be dropped itself.
+bool DropFromLongestFlow(ShaperQueue& shaper, std::uint64_t arrivingFlow) {
+    auto longest = shaper.flows.end();
+    for (auto current = shaper.flows.begin(); current != shaper.flows.end(); ++current) {
+        if (longest == shaper.flows.end() ||
+                current->second.bytes > longest->second.bytes) longest = current;
+    }
+    if (longest == shaper.flows.end() || longest->first == arrivingFlow ||
+            longest->second.packets.size() < 2) return false;
+    const std::size_t droppedBytes = longest->second.packets.back().bytes.size();
+    longest->second.packets.pop_back();
+    longest->second.bytes -= droppedBytes;
+    shaper.bytes -= droppedBytes;
+    gQueuedBytes -= droppedBytes;
+    gDroppedPackets.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+// Returns true when a scheduler has to be woken for it.
+bool EnqueuePacket(ShaperQueue& shaper, std::uint64_t rate, QueuedPacket&& packet,
+    std::chrono::steady_clock::time_point now) {
+    const std::uint64_t burstMs = gPacingBurstMs.load(std::memory_order_relaxed);
+    const std::size_t length = packet.bytes.size();
+    const std::uint64_t flowKey = packet.flowKey;
+    const bool wasIdle = shaper.bytes == 0;
+    shaper.rate = rate;
+    if (shaper.nextSend.time_since_epoch().count() == 0 ||
+            shaper.nextSend + std::chrono::milliseconds(burstMs) < now) {
+        shaper.nextSend = now;
+    }
+    const std::uint64_t bufferWindowMs = gBufferWindowMs.load(std::memory_order_relaxed);
+    if (shaper.limitRate != rate || shaper.limitWindowMs != bufferWindowMs) {
+        const long double rateWindow = (static_cast<long double>(rate) / 8.0L) *
+            (static_cast<long double>(bufferWindowMs) / 1000.0L);
+        shaper.queueLimit = (std::min)(kMaxQueuedBytesPerShaper,
+            (std::max)(kMaximumTransmissionUnit * 4u,
+                static_cast<std::size_t>(rateWindow)));
+        shaper.limitRate = rate;
+        shaper.limitWindowMs = bufferWindowMs;
+    }
+    // An empty shaper always takes one packet: Windows hands over up to 64 KB at
+    // once, which can be more than a slow limit's whole queue.
+    while (!wasIdle && shaper.bytes + length > shaper.queueLimit) {
+        if (!DropFromLongestFlow(shaper, flowKey)) {
+            gDroppedPackets.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+    }
+    if (gQueuedBytes + length > kMaxQueuedBytes) {
+        gDroppedPackets.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+    FlowQueue& flow = shaper.flows[flowKey];
+    if (flow.packets.empty()) shaper.activeFlows.push_back(flowKey);
+    gQueuedBytes += length;
+    shaper.bytes += length;
+    if (wasIdle) {
+        const auto coalesceMicros = (std::max)(200ull,
+            (std::min)(1000ull, burstMs * 100ull));
+        shaper.batchReady = now + std::chrono::microseconds(coalesceMicros);
+    }
+    flow.bytes += length;
+    packet.enqueued = now;
+    flow.packets.push_back(std::move(packet));
+    // A busy shaper already has a scheduler timed to its next send; only a newly
+    // active one needs a wake-up.
+    return wasIdle;
+}
+
+ShaperQueue& GlobalShaper(bool outbound) {
+    ShaperQueue& shaper = gShapers[outbound ? kGlobalUploadShaper : kGlobalDownloadShaper];
+    shaper.global = true;
+    return shaper;
 }
 
 void ReceiveLoop() {
@@ -766,7 +1034,7 @@ void ReceiveLoop() {
         const std::size_t addressCount = addressLength / sizeof(WINDIVERT_ADDRESS);
         gReceiveBatches.fetch_add(1, std::memory_order_relaxed);
         gReceivedPackets.fetch_add(addressCount, std::memory_order_relaxed);
-        const auto routes = std::atomic_load_explicit(&gCaptureRoutes,
+        const auto state = std::atomic_load_explicit(&gCaptureState,
             std::memory_order_acquire);
         forwarded.clear();
         bool wakeScheduler = false;
@@ -805,22 +1073,30 @@ void ReceiveLoop() {
             const UINT16 destinationPort = ntohs(
                 tcp != nullptr ? tcp->DstPort : udp->DstPort);
             const UINT16 localPort = address.Outbound ? sourcePort : destinationPort;
-            const auto routeEntry = routes->find(CaptureRouteKey(protocol, localPort));
-            if (routeEntry == routes->end()) {
-                gRouteCacheMisses.fetch_add(1, std::memory_order_relaxed);
-                forwardPacket();
-                currentPacket = static_cast<const std::uint8_t*>(nextPacket);
-                remaining = nextLength;
-                continue;
+            const bool outbound = address.Outbound != 0;
+            const auto routeEntry = state->routes.find(CaptureRouteKey(protocol, localPort));
+            const CaptureRoute* route = routeEntry == state->routes.end() ?
+                nullptr : &routeEntry->second;
+            std::uint64_t globalRate = state->global.Rate(outbound);
+            if (globalRate != 0 && (address.Loopback ||
+                    (!state->global.includeLan && IsLocalRemote(ip, ipv6, outbound)) ||
+                    IsTunnelInterface(address.Network.IfIdx))) {
+                globalRate = 0;
             }
-            gRouteCacheHits.fetch_add(1, std::memory_order_relaxed);
-            const CaptureRoute& route = routeEntry->second;
-            gMappedPackets.fetch_add(1, std::memory_order_relaxed);
-            gPolicyMatchedPackets.fetch_add(1, std::memory_order_relaxed);
-            const std::uint64_t rate = address.Outbound ?
-                route.policy.uploadBps : route.policy.downloadBps;
-            if (rate == 0) {
-                CountDelivered(route.traffic, address.Outbound != 0, packetLength);
+            if (route != nullptr) {
+                gRouteCacheHits.fetch_add(1, std::memory_order_relaxed);
+                gMappedPackets.fetch_add(1, std::memory_order_relaxed);
+            } else if (!state->global.Active()) {
+                gRouteCacheMisses.fetch_add(1, std::memory_order_relaxed);
+            }
+            const std::uint64_t appRate = route == nullptr ? 0 :
+                (outbound ? route->policy.uploadBps : route->policy.downloadBps);
+            TrafficStat* const traffic = route == nullptr ? nullptr : route->traffic;
+            if (route != nullptr || globalRate != 0) {
+                gPolicyMatchedPackets.fetch_add(1, std::memory_order_relaxed);
+            }
+            if (appRate == 0 && globalRate == 0) {
+                if (route != nullptr) CountDelivered(traffic, outbound, packetLength);
                 forwardPacket();
                 currentPacket = static_cast<const std::uint8_t*>(nextPacket);
                 remaining = nextLength;
@@ -828,93 +1104,40 @@ void ReceiveLoop() {
             }
 
             const auto now = std::chrono::steady_clock::now();
-            bool useFastPath = false;
+            bool useFastPath = true;
             {
                 std::lock_guard<std::mutex> lock(gQueueMutex);
-                const bool outbound = address.Outbound != 0;
-                const std::string& shaperKey = outbound ?
-                    route.uploadShaperKey : route.downloadShaperKey;
-                ShaperQueue& shaper = gShapers[shaperKey];
-                const std::uint64_t burstMs =
-                    gPacingBurstMs.load(std::memory_order_relaxed);
-                const std::uint64_t capacity = (std::max)(
-                    static_cast<std::uint64_t>(kMaximumTransmissionUnit),
-                    ((rate / 8ull) * burstMs) / 1000ull);
-                if (shaper.rate != rate || shaper.tokenCapacity != capacity ||
-                        shaper.tokenUpdated.time_since_epoch().count() == 0) {
-                    shaper.rate = rate;
-                    shaper.tokenCapacity = capacity;
-                    shaper.tokens = capacity;
-                    shaper.tokenUpdated = now;
-                } else {
-                    const std::uint64_t elapsedMicros = (std::min)(
-                        burstMs * 1000ull,
-                        static_cast<std::uint64_t>((std::max)(0ll,
-                            std::chrono::duration_cast<std::chrono::microseconds>(
-                                now - shaper.tokenUpdated).count())));
-                    const std::uint64_t added =
-                        ((rate / 8ull) * elapsedMicros) / 1000000ull;
-                    shaper.tokens = (std::min)(capacity, shaper.tokens + added);
-                    shaper.tokenUpdated = now;
-                }
-                if (shaper.bytes == 0 && !shaper.sending &&
-                        shaper.tokens >= packetLength) {
-                    shaper.tokens -= packetLength;
-                    useFastPath = true;
-                }
-                if (!useFastPath) {
-                    std::vector<std::uint8_t> bytes(currentPacket,
-                        currentPacket + packetLength);
-                    const std::uint64_t flowKey = FlowHash(protocol, ip, ipv6,
-                        sourcePort, destinationPort, outbound);
-                    const bool wasIdle = shaper.bytes == 0;
-                    const auto pacingBurst = std::chrono::milliseconds(
-                        burstMs);
-                    if (shaper.nextSend.time_since_epoch().count() == 0 ||
-                            shaper.nextSend + pacingBurst < now) {
-                        shaper.nextSend = now;
+                auto hold = [&](ShaperQueue& shaper, std::uint64_t rate, bool globalPending) {
+                    useFastPath = false;
+                    QueuedPacket packet;
+                    packet.bytes.assign(currentPacket, currentPacket + packetLength);
+                    packet.address = address;
+                    packet.traffic = traffic;
+                    packet.flowKey = FlowHash(protocol, ip, ipv6, sourcePort,
+                        destinationPort, outbound);
+                    packet.globalPending = globalPending;
+                    if (EnqueuePacket(shaper, rate, std::move(packet), now)) {
+                        wakeScheduler = true;
                     }
-                    const std::uint64_t bufferWindowMs =
-                        gBufferWindowMs.load(std::memory_order_relaxed);
-                    if (shaper.limitRate != rate ||
-                            shaper.limitWindowMs != bufferWindowMs) {
-                        const long double rateWindow =
-                            (static_cast<long double>(rate) / 8.0L) *
-                            (static_cast<long double>(bufferWindowMs) / 1000.0L);
-                        shaper.queueLimit = (std::min)(kMaxQueuedBytesPerShaper,
-                            (std::max)(kMaximumTransmissionUnit * 4u,
-                                static_cast<std::size_t>(rateWindow)));
-                        shaper.limitRate = rate;
-                        shaper.limitWindowMs = bufferWindowMs;
+                    gQueuedPolicyPackets.fetch_add(1, std::memory_order_relaxed);
+                };
+                if (appRate != 0) {
+                    ShaperQueue& shaper = gShapers[outbound ?
+                        route->uploadShaperKey : route->downloadShaperKey];
+                    if (!TakeFastPath(shaper, appRate, packetLength, now)) {
+                        hold(shaper, appRate, globalRate != 0);
                     }
-                    if (gQueuedBytes + bytes.size() > kMaxQueuedBytes ||
-                            shaper.bytes + bytes.size() > shaper.queueLimit) {
-                        gDroppedPackets.fetch_add(1, std::memory_order_relaxed);
-                    } else {
-                        FlowQueue& flow = shaper.flows[flowKey];
-                        if (flow.packets.empty()) shaper.activeFlows.push_back(flowKey);
-                        gQueuedBytes += bytes.size();
-                        shaper.bytes += bytes.size();
-                        if (wasIdle) {
-                            const auto coalesceMicros = (std::max)(200ull,
-                                (std::min)(1000ull, burstMs * 100ull));
-                            shaper.batchReady = now +
-                                std::chrono::microseconds(coalesceMicros);
-                        }
-                        flow.bytes += bytes.size();
-                        flow.packets.push_back(QueuedPacket{
-                            std::move(bytes), address, now, route.traffic});
-                        // A busy shaper already has a scheduler timed to its
-                        // next send; only a newly active one needs a wake-up.
-                        if (wasIdle) wakeScheduler = true;
-                        gQueuedPolicyPackets.fetch_add(1,
-                            std::memory_order_relaxed);
+                }
+                if (useFastPath && globalRate != 0) {
+                    ShaperQueue& shaper = GlobalShaper(outbound);
+                    if (!TakeFastPath(shaper, globalRate, packetLength, now)) {
+                        hold(shaper, globalRate, false);
                     }
                 }
             }
             if (useFastPath) {
                 gFastPathPackets.fetch_add(1, std::memory_order_relaxed);
-                CountDelivered(route.traffic, address.Outbound != 0, packetLength);
+                CountDelivered(traffic, outbound, packetLength);
                 forwardPacket();
             }
             currentPacket = static_cast<const std::uint8_t*>(nextPacket);
@@ -1080,10 +1303,9 @@ void SchedulerLoop() {
             const std::size_t packetBytes = item.bytes.size();
             sendItems.push_back(std::move(item));
             if (gRunning.load() && shaper.rate != 0) {
-                const std::uint64_t nanoseconds = (std::max)(1ull,
-                    (static_cast<std::uint64_t>(packetBytes) * 8000000000ull +
-                        shaper.rate - 1ull) / shaper.rate);
-                shaper.nextSend += std::chrono::nanoseconds(nanoseconds);
+                shaper.nextSend += SendTime(packetBytes, shaper.rate);
+                shaper.tokens = 0;
+                shaper.tokenUpdated = (std::max)(now, shaper.nextSend);
             } else {
                 shaper.nextSend = now;
             }
@@ -1091,6 +1313,25 @@ void SchedulerLoop() {
         if (sendItems.empty()) continue;
         shaper.batchReady = shaper.bytes == 0 ?
             std::chrono::steady_clock::time_point{} : now;
+        if (!shaper.global && gRunning.load()) {
+            // Past their application's cap, these still share the whole-PC limit.
+            std::size_t kept = 0;
+            for (QueuedPacket& item : sendItems) {
+                const bool outbound = item.address.Outbound != 0;
+                ShaperQueue* next = item.globalPending ? &GlobalShaper(outbound) : nullptr;
+                if (next != nullptr && next->rate != 0) {
+                    item.globalPending = false;
+                    EnqueuePacket(*next, next->rate, std::move(item), now);
+                } else {
+                    if (&sendItems[kept] != &item) sendItems[kept] = std::move(item);
+                    ++kept;
+                }
+            }
+            sendItems.resize(kept);
+            // This thread goes straight back to the scheduler and times the
+            // whole-PC shaper itself.
+            if (sendItems.empty()) continue;
+        }
         shaper.sending = true;
         gSchedulerBatches.fetch_add(1, std::memory_order_relaxed);
         gScheduledPackets.fetch_add(sendItems.size(), std::memory_order_relaxed);
@@ -1111,6 +1352,10 @@ void SchedulerLoop() {
         // waiter is enough to pick up any shaper that became due meanwhile.
         gQueueChanged.notify_one();
     }
+    // Stopping with packets still queued: whoever sends the last one has to
+    // release the workers still waiting for more.
+    lock.unlock();
+    gQueueChanged.notify_all();
 }
 
 bool StartEngine(DWORD& errorCode) {
@@ -1137,7 +1382,11 @@ void StopEngine() {
     if (!gRunning.exchange(false)) return;
     if (gFlowHandle != INVALID_HANDLE_VALUE) WinDivertShutdown(gFlowHandle, WINDIVERT_SHUTDOWN_BOTH);
     if (gNetworkHandle != INVALID_HANDLE_VALUE) WinDivertShutdown(gNetworkHandle, WINDIVERT_SHUTDOWN_RECV);
+    // Passing through the locks means no thread can miss this between checking
+    // gRunning and going to sleep.
+    { std::lock_guard<std::mutex> lock(gCaptureRequestMutex); }
     gCaptureRequestChanged.notify_all();
+    { std::lock_guard<std::mutex> lock(gQueueMutex); }
     gQueueChanged.notify_all();
 }
 
@@ -1180,7 +1429,18 @@ std::string HandleCommand(const std::string& command) {
         std::shared_lock<std::shared_mutex> policyLock(gPolicyMutex);
         std::lock_guard<std::mutex> queueLock(gQueueMutex);
         std::size_t activeFlows = 0;
-        for (const auto& [key, shaper] : gShapers) activeFlows += shaper.flows.size();
+        const auto now = std::chrono::steady_clock::now();
+        auto longestWait = std::chrono::steady_clock::duration::zero();
+        for (const auto& [key, shaper] : gShapers) {
+            activeFlows += shaper.flows.size();
+            for (const auto& [flowKey, flow] : shaper.flows) {
+                if (!flow.packets.empty()) {
+                    longestWait = (std::max)(longestWait,
+                        now - flow.packets.front().enqueued);
+                }
+            }
+        }
+        const bool captureGlobal = gCaptureGlobal.load(std::memory_order_relaxed);
         const std::uint64_t batches = gReceiveBatches.load(std::memory_order_relaxed);
         const std::uint64_t packets = gReceivedPackets.load(std::memory_order_relaxed);
         const std::uint64_t schedulerBatches =
@@ -1190,12 +1450,21 @@ std::string HandleCommand(const std::string& command) {
         const bool captureActive = gCaptureActive.load(std::memory_order_relaxed);
         const bool captureFallback = gCaptureFallback.load(std::memory_order_relaxed);
         const char* captureMode = captureFallback ? "fallback-all" :
-            (captureActive ? "policy-flows" : "idle");
+            (captureGlobal ? "whole-pc" : (captureActive ? "policy-flows" : "idle"));
         return "{\"ok\":true,\"running\":true,\"backend\":\"WinDivert 2.2.2\",\"queueMode\":\"FQ-CoDel\",\"policies\":" +
             std::to_string(gPolicies.size()) + ",\"queuedBytes\":" + std::to_string(gQueuedBytes) +
             ",\"captureMode\":\"" + captureMode + "\"" +
             ",\"captureActive\":" + (captureActive ? "true" : "false") +
-            ",\"unmanagedBypass\":" + (captureFallback ? "false" : "true") +
+            ",\"unmanagedBypass\":" + (captureFallback || captureGlobal ? "false" : "true") +
+            ",\"globalUploadBps\":" + std::to_string(gGlobalLimit.uploadBps) +
+            ",\"globalDownloadBps\":" + std::to_string(gGlobalLimit.downloadBps) +
+            ",\"globalIncludeLan\":" + (gGlobalLimit.includeLan ? "true" : "false") +
+            ",\"uploadBytes\":" +
+            std::to_string(gDeliveredUploadBytes.load(std::memory_order_relaxed)) +
+            ",\"downloadBytes\":" +
+            std::to_string(gDeliveredDownloadBytes.load(std::memory_order_relaxed)) +
+            ",\"queueDelayUs\":" + std::to_string(
+                std::chrono::duration_cast<std::chrono::microseconds>(longestWait).count()) +
             ",\"capturePorts\":" +
             std::to_string(gCapturePortCount.load(std::memory_order_relaxed)) +
             ",\"captureFilterBytes\":" +
@@ -1434,7 +1703,7 @@ void UnloadOwnedDriver() {
 
 int wmain(int argc, wchar_t** argv) {
     if (argc >= 2 && std::wstring(argv[1]) == L"--version") {
-        std::cout << "Pulse Network Engine 0.9.9 (WinDivert 2.2.2, FQ-CoDel)\n";
+        std::cout << "Pulse Network Engine 1.0.0 (WinDivert 2.2.2, FQ-CoDel)\n";
         return 0;
     }
     if (argc >= 3 && std::wstring(argv[1]) == L"--validate-policies") {
@@ -1445,6 +1714,10 @@ int wmain(int argc, wchar_t** argv) {
         }
         std::shared_lock<std::shared_mutex> lock(gPolicyMutex);
         std::cout << "valid policies: " << gPolicies.size() << "\n";
+        if (gGlobalLimit.Active()) {
+            std::cout << "whole-PC limit: up " << gGlobalLimit.uploadBps << " down " <<
+                gGlobalLimit.downloadBps << (gGlobalLimit.includeLan ? "" : " (internet only)") << "\n";
+        }
         return 0;
     }
     if (argc < 3 || std::wstring(argv[1]) != L"--policies") {

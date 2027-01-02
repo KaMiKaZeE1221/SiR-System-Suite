@@ -170,6 +170,9 @@ impl PulseApp {
         if self.policy_modal.is_some() {
             self.policy_modal_layer(ctx, &theme);
         }
+        if self.global_limit_modal.is_some() {
+            self.global_limit_layer(ctx, &theme);
+        }
     }
 
     // -- Context menu -------------------------------------------------------------
@@ -684,7 +687,7 @@ impl PulseApp {
             modal_title(ui, theme, "Enable Network Control", 21.0);
             // `.driver-warning`.
             let warning_strong = "WinDivert adds a signed packet filter to the Windows networking stack while it is active.";
-            let warning_rest = " SiR System Suite uses it to delay and reinject traffic for per-application upload and download caps. Starting it requires administrator approval; stopping Network Control closes the driver handles again.";
+            let warning_rest = " SiR System Suite uses it to delay and reinject traffic for global and per-application upload and download caps. Starting it requires administrator approval; stopping Network Control closes the driver handles again.";
             let height = rich_height(ui, &[(warning_strong, theme.text, 700), (warning_rest, theme.muted, 400)], f, width - 26.0) + 26.0;
             let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
             ui.painter().rect(rect, 8.0, Color32::from_rgba_unmultiplied(255, 180, 65, 15), Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 180, 65, 61)), StrokeKind::Inside);
@@ -749,6 +752,97 @@ impl PulseApp {
         }
         if result.close {
             self.driver_modal = false;
+        }
+    }
+
+    // -- Global bandwidth limit -------------------------------------------------------------
+
+    fn global_limit_layer(&mut self, ctx: &egui::Context, theme: &Theme) {
+        let busy = self.global_limit_busy;
+        let active = self.global_limit.active();
+        let package_ready = self.network_driver.package_ready;
+        let current = self.global_limit.clone();
+        let Some(state) = &mut self.global_limit_modal else { return };
+        let size = theme.overall.max(13.0);
+        let mut action = None;
+        let result = modal(ctx, theme, "global-limit", 520.0, |ui| {
+            modal_title(ui, theme, "Global bandwidth limit", 20.0);
+            let width = ui.available_width();
+            w::paragraph(ui, "Caps the combined speed of everything on this PC. Apps with their own limit keep it and share this one with the rest. Other devices on your network are not affected.", font(size, 400), theme.muted, width, size * 1.45);
+            ui.add_space(18.0);
+            let units = [("1000000", "Mbps"), ("1000", "Kbps")];
+            let input_height = 38.0_f32.max(size * 1.25 + 8.0);
+            let mut first = true;
+            for (label, key, amount, unit) in [
+                ("Download limit", "download", &mut state.download, &mut state.download_unit),
+                ("Upload limit", "upload", &mut state.upload, &mut state.upload_unit),
+            ] {
+                let (row, _) = ui.allocate_exact_size(Vec2::new(width, size * 1.25 + 6.0 + input_height), Sense::hover());
+                let title = w::text(ui.painter(), row.left_top(), Align2::LEFT_TOP, label, font(size, 600), theme.text, width);
+                // Download managers show megabytes, limits are in megabits.
+                let bits = crate::app::parse_rate(amount, unit);
+                if bits > 0.0 {
+                    let bytes = bits / 8.0;
+                    let about = if bytes >= 1e6 { format!("about {} MB/s", crate::model::to_fixed(bytes / 1e6, 1)) } else { format!("about {} KB/s", crate::model::to_fixed(bytes / 1e3, 0)) };
+                    w::text(ui.painter(), Pos2::new(row.right(), row.top()), Align2::RIGHT_TOP, &about, font(size, 400), theme.muted, row.right() - title.right() - 10.0);
+                }
+                let top = row.bottom() - input_height;
+                let input = Rect::from_min_size(Pos2::new(row.left(), top), Vec2::new(width - 103.0, input_height));
+                let style = FieldStyle { fill: theme.surface2, border: theme.border_strong, radius: 7.0, padding: 11.0, font_size: size };
+                let response = w::text_input(ui, theme, Id::unique(("pulse-global-limit-field", key)), amount, "No limit", input, style, font(size, 400), true, !busy);
+                if std::mem::take(&mut state.focus) && first {
+                    response.request_focus();
+                }
+                first = false;
+                amount.retain(|c| c.is_ascii_digit() || c == '.');
+                let unit_rect = Rect::from_min_size(Pos2::new(row.right() - 96.0, top), Vec2::new(96.0, input_height));
+                if let Some(chosen) = w::select(ui, theme, ("global-limit-unit", key), unit_rect, style, &units, unit, !busy) {
+                    *unit = chosen;
+                }
+                ui.add_space(14.0);
+            }
+            // Local network switch.
+            let text_width = width - 50.0;
+            let note = "Copying files to a NAS or another PC at home counts too. Switch this off to limit internet traffic only.";
+            let note_height = w::wrapped_height(ui.painter(), note, font(size, 400), text_width, size * 1.4);
+            let (row, _) = ui.allocate_exact_size(Vec2::new(width, size * 1.25 + 4.0 + note_height), Sense::hover());
+            w::text(ui.painter(), row.left_top(), Align2::LEFT_TOP, "Include the local network", font(size, 600), theme.text, text_width);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(row.left(), row.top() + size * 1.25 + 4.0), Vec2::new(text_width, note_height))));
+            w::paragraph(&mut child, note, font(size, 400), theme.muted, text_width, size * 1.4);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(row.right() - 34.0, row.top()), Vec2::new(34.0, 18.0))));
+            if w::switch(&mut child, theme, Id::unique("pulse-global-limit-lan"), state.include_lan, !busy).clicked() {
+                state.include_lan = !state.include_lan;
+            }
+            if !package_ready {
+                ui.add_space(12.0);
+                w::paragraph(ui, "Speed limits need the signed WinDivert packet engine, which is missing from this build.", font(size, 400), theme::ALERT, width, size * 1.4);
+            }
+            let amount = crate::app::parse_rate(&state.download, &state.download_unit) > 0.0 || crate::app::parse_rate(&state.upload, &state.upload_unit) > 0.0;
+            action = modal_actions(
+                ui,
+                theme,
+                &[
+                    ("Turn off", Kind::Danger, active, !busy),
+                    ("Cancel", Kind::Secondary, true, true),
+                    (if busy { "Applying…" } else { "Apply limit" }, Kind::Primary, true, amount && package_ready && !busy),
+                ],
+                false,
+            );
+        });
+        let wanted = crate::model::GlobalLimit {
+            enabled: true,
+            upload_bps: crate::app::parse_rate(&state.upload, &state.upload_unit),
+            download_bps: crate::app::parse_rate(&state.download, &state.download_unit),
+            include_lan: state.include_lan,
+        };
+        match action {
+            Some(0) => self.apply_global_limit(crate::model::GlobalLimit { enabled: false, ..current }),
+            Some(1) => self.global_limit_modal = None,
+            Some(2) => self.apply_global_limit(wanted),
+            _ => {}
+        }
+        if result.close {
+            self.global_limit_modal = None;
         }
     }
 

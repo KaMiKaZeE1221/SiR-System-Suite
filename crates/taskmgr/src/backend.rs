@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 
 use crate::icons::{Icon, IconStore};
 use crate::model::{
-    DiskLive, GpuAdapterLive, GpuEngine, GpuMetric, MemoryStats, NetworkPolicy, NetworkRate, Process, ProcessDetail,
+    DiskLive, GlobalLimit, GpuAdapterLive, GpuEngine, GpuMetric, MemoryStats, NetworkPolicy, NetworkRate, Process, ProcessDetail,
     Scheduling, Service, Snapshot, StaticInfo, TaskManagerReplacement, TrafficItem, User, as_array, flag, num, text,
 };
 use crate::platform;
@@ -180,6 +180,7 @@ pub struct Shared {
     pub quitting: AtomicBool,
     network_flags: Mutex<(bool, String)>,
     policies: Mutex<BTreeMap<String, NetworkPolicy>>,
+    global_limit: Mutex<GlobalLimit>,
     affinity: Mutex<BTreeMap<String, AffinityPolicy>>,
     priority: Mutex<BTreeMap<String, PriorityPolicy>>,
     telemetry: Mutex<TelemetryState>,
@@ -197,6 +198,7 @@ impl Shared {
             quitting: AtomicBool::new(false),
             network_flags: Mutex::new((settings.network_tools_enabled, settings.network_aqm_profile.clone())),
             policies: Mutex::new(crate::network::load_policies(&config_dir)),
+            global_limit: Mutex::new(crate::network::load_global_limit(&config_dir)),
             affinity: Mutex::new(sanitize_affinity(read_object(&config_dir.join("process-affinity.json")))),
             priority: Mutex::new(sanitize_priority(read_object(&config_dir.join("process-priority.json")))),
             telemetry: Mutex::new(TelemetryState::default()),
@@ -220,6 +222,14 @@ impl Shared {
 
     pub fn policies(&self) -> BTreeMap<String, NetworkPolicy> {
         lock(&self.policies).clone()
+    }
+
+    pub fn global_limit(&self) -> GlobalLimit {
+        lock(&self.global_limit).clone()
+    }
+
+    pub fn set_global_limit(&self, limit: GlobalLimit) {
+        *lock(&self.global_limit) = limit;
     }
 
     pub fn set_policies(&self, policies: BTreeMap<String, NetworkPolicy>) {

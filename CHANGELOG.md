@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.6 - 2027-01-02
+
+- **Global bandwidth limit.** System → Network Control has a new **Global bandwidth limit**: one download and one upload cap for everything on this PC, with its own on/off switch. It works together with per-app limits: an app with its own limit keeps it and shares the global limit with the rest. It can include your local network or leave it at full speed. Connections take turns, so a big download should not hold up a game or a call while the limit is reached.
+- **Packet engine panel, easier to read.** Larger text that follows your text size, plain labels with an explanation when you point at them, and the values sorted into three groups.
+- **60-second graphs** for speed, packets, waiting time and dropped packets. They slide continuously. Point at a graph to read any second of it.
+- **Application traffic can be minimized.** Click its heading to fold the list away; the suite remembers it. When the packet engine panel is open too, the list now keeps a full height and the page scrolls, where it used to be squeezed into a small strip.
+- **More exact limits.** Traffic just above a cap could run up to about 25% faster than the cap in tests. Limits now hold to within about 1%.
+- **Packet engine fixes.** A limit could be refused with "did not respond" when Windows was slow to release the new rules file; the app now waits for it. The engine could fail to stop while packets were still waiting, and very low upload limits could drop the large blocks Windows sends. When a limit's queue is full, packets are now dropped from the connection using the most, not from whichever one sends next.
+
 ## 0.2.5 - 2026-12-30
 
 - **Add and Edit target:** the text in the Label, Address and TCP port boxes sits in the middle of its box again instead of against the bottom edge. The number boxes in Settings → Network (latency threshold and web port) use the same fix.

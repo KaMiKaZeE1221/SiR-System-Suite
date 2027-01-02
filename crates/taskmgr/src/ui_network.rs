@@ -1,12 +1,12 @@
-//! Network page: feature gate, summary, packet engine telemetry and the
+//! Network page: feature gate, summary and the
 //! per-application traffic cards with their endpoint tables.
 
 use eframe::egui::{self, Align2, Color32, CursorIcon, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 use crate::app::{NetworkGroup, PAGE_SIZE, PulseApp, UNLIMITED};
-use crate::model::{format_bytes, format_rate, friendly_name, locale_number, network_endpoint, network_rate_value};
+use crate::model::{format_rate, friendly_name, locale_number, network_endpoint, network_rate_value};
 use crate::theme::{Theme, alpha, font};
-use crate::ui_tables::{pagination, panel, title_row};
+use crate::ui_tables::{pagination, title_row};
 use crate::widgets::{self as w, FieldStyle, Kind};
 
 /// Frame painted like `.panel` around content laid out top-to-bottom.
@@ -16,68 +16,6 @@ pub fn panel_frame(theme: &Theme) -> egui::Frame {
         .stroke(Stroke::new(1.0, theme.border))
         .corner_radius(11)
         .shadow(egui::epaint::Shadow { offset: [0, 4], blur: 20, spread: 0, color: Color32::from_black_alpha(15) })
-}
-
-pub fn engine_stats(app: &PulseApp) -> Vec<(String, String)> {
-    let engine = &app.network_driver;
-    let lookups = engine.route_cache_hits + engine.route_cache_misses;
-    let hit_rate = if lookups > 0.0 { (engine.route_cache_hits / lookups * 100.0).round() } else { 0.0 };
-    let queue_mode = if engine.queue_mode.is_empty() { "FQ-CoDel".to_owned() } else { engine.queue_mode.clone() };
-    let profile = if !engine.aqm_profile.is_empty() {
-        engine.aqm_profile.clone()
-    } else if !app.settings.network_aqm_profile.is_empty() {
-        app.settings.network_aqm_profile.clone()
-    } else {
-        "balanced".into()
-    };
-    let n = locale_number;
-    vec![
-        ("Queue mode".into(), if engine.running { queue_mode } else { "Off".into() }),
-        (
-            "Capture scope".into(),
-            match engine.capture_mode.as_str() {
-                "policy-flows" => "Policy flows only".into(),
-                "fallback-all" => "All traffic (fallback)".into(),
-                _ => "Idle".into(),
-            },
-        ),
-        ("Unmanaged apps".into(), if engine.unmanaged_bypass { "Kernel bypass".into() } else { "User-mode fallback".into() }),
-        ("Managed ports".into(), n(engine.capture_ports)),
-        ("Filter rebuilds failed".into(), n(engine.capture_rebuild_failures)),
-        ("Active flows".into(), n(engine.active_flows)),
-        ("Buffered".into(), format_bytes(engine.queued_bytes)),
-        ("AQM drops".into(), n(engine.aqm_dropped_packets)),
-        ("Overflow drops".into(), n((engine.dropped_packets - engine.aqm_dropped_packets).max(0.0))),
-        ("Route cache".into(), if lookups > 0.0 { format!("{hit_rate}% hit") } else { "Waiting".into() }),
-        ("Send failures".into(), n(engine.send_failures)),
-        ("Observed flows".into(), n(engine.observed_flows)),
-        ("Mapped packets".into(), n(engine.mapped_packets)),
-        ("Policy packets".into(), n(engine.policy_matched_packets)),
-        ("Fast-path packets".into(), n(engine.fast_path_packets)),
-        ("Queued policy packets".into(), n(engine.queued_policy_packets)),
-        ("Receive workers".into(), n(engine.receive_workers)),
-        ("Shaper workers".into(), n(engine.scheduler_workers)),
-        ("Average batch".into(), format!("{} packets", crate::model::locale_decimal(engine.average_batch_size))),
-        ("Shaper batch".into(), format!("{} packets", crate::model::locale_decimal(engine.average_scheduler_batch_size))),
-        ("CoDel target".into(), if engine.codel_target_ms != 0.0 { format!("{} ms", engine.codel_target_ms) } else { "—".into() }),
-        ("Queue profile".into(), friendly_name(&profile)),
-    ]
-}
-
-pub fn engine_summary(app: &PulseApp) -> String {
-    let engine = &app.network_driver;
-    if !engine.running {
-        return "Packet interception is off; endpoint monitoring remains available".into();
-    }
-    if engine.capture_mode == "idle" {
-        return "Ready · packet interception idle · unmanaged traffic stays in Windows".into();
-    }
-    format!(
-        "{} active · {} queued flows · {} buffered",
-        if engine.queue_mode.is_empty() { "FQ-CoDel" } else { &engine.queue_mode },
-        engine.active_flows,
-        format_bytes(engine.queued_bytes)
-    )
 }
 
 fn policy_text(group: &NetworkGroup) -> String {
@@ -114,6 +52,7 @@ impl PulseApp {
         ui.spacing_mut().item_spacing.y = 12.0;
         self.network_summary(ui, &theme);
         self.network_notice(ui, &theme);
+        self.global_limit_card(ui, &theme);
         self.engine_telemetry(ui, &theme);
         self.traffic_panel(ui, &theme);
     }
@@ -185,9 +124,9 @@ impl PulseApp {
         let width = ui.available_width();
         let painter = ui.painter().clone();
         let text = if self.network_driver.running {
-            "WinDivert is active. Per-app upload/download caps, priorities, blocking, and connection control are available."
+            "WinDivert is active. Global and per-app upload/download caps, priorities, blocking, and connection control are available."
         } else {
-            "Monitoring, IPv4 TCP termination, firewall rules, and QoS priority work without interception. Per-app bandwidth caps start the signed WinDivert packet engine."
+            "Monitoring, IPv4 TCP termination, firewall rules, and QoS priority work without interception. Speed limits, global or per app, start the signed WinDivert packet engine."
         };
         let show_button = !self.narrow();
         let label = "Packet engine";
@@ -213,53 +152,13 @@ impl PulseApp {
         }
     }
 
-    fn engine_telemetry(&mut self, ui: &mut Ui, theme: &Theme) {
-        let width = ui.available_width();
-        let stats = engine_stats(self);
-        let columns = 5;
-        let stat_height = 9.0 + 7.0 * 1.25 + 3.0 + 12.0 * 1.25 + 9.0;
-        let rows = stats.len().div_ceil(columns);
-        let body_height = if self.network_engine_open { 1.0 + 11.0 * 2.0 + rows as f32 * stat_height + (rows as f32 - 1.0) * 8.0 } else { 0.0 };
-        let summary_height = 12.0 + 13.0 * 1.25 + 3.0 + 9.0 * 1.25 + 12.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, summary_height + body_height), Sense::hover());
-        let painter = ui.painter().clone();
-        panel(&painter, theme, rect);
-        let summary = Rect::from_min_size(rect.min, Vec2::new(width, summary_height));
-        let response = ui.interact(summary, Id::unique("pulse-engine-telemetry"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-        if response.clicked() {
-            self.network_engine_open = !self.network_engine_open;
-        }
-        w::text(&painter, Pos2::new(rect.left() + 15.0, rect.top() + 12.0), Align2::LEFT_TOP, "Packet engine & FQ-CoDel", font(13.0, 700), theme.text, width - 60.0);
-        w::text(&painter, Pos2::new(rect.left() + 15.0, rect.top() + 12.0 + 13.0 * 1.25 + 3.0), Align2::LEFT_TOP, &engine_summary(self), font(9.0, 400), theme.muted, width - 60.0);
-        let chevron_center = Pos2::new(rect.right() - 15.0 - 6.0, summary.center().y);
-        let open = self.network_engine_open;
-        w::chevron(&painter, chevron_center, 10.0, if open { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 }, if open { theme.accent } else { theme.muted });
-        if !open {
-            return;
-        }
-        w::hline(&painter, rect.left(), rect.right(), summary.bottom(), theme.border);
-        let grid_left = rect.left() + 15.0;
-        let grid_width = width - 30.0;
-        let card_width = (grid_width - 8.0 * (columns as f32 - 1.0)) / columns as f32;
-        for (index, (label, value)) in stats.iter().enumerate() {
-            let column = index % columns;
-            let row = index / columns;
-            let card = Rect::from_min_size(
-                Pos2::new(grid_left + column as f32 * (card_width + 8.0), summary.bottom() + 1.0 + 11.0 + row as f32 * (stat_height + 8.0)),
-                Vec2::new(card_width, stat_height),
-            );
-            w::boxed(&painter, card, 8.0, theme.surface2, theme.border);
-            w::spaced(&painter, Pos2::new(card.left() + 10.0, card.top() + 9.0), Align2::LEFT_TOP, &label.to_uppercase(), font(7.0, 400), theme.muted, 0.55, card_width - 20.0);
-            w::text(&painter, Pos2::new(card.left() + 10.0, card.top() + 9.0 + 7.0 * 1.25 + 3.0), Align2::LEFT_TOP, value, font(12.0, 700), theme.text, card_width - 20.0);
-        }
-    }
-
     fn traffic_panel(&mut self, ui: &mut Ui, theme: &Theme) {
         let (ordered, app_count, background_count) = self.network_groups();
         let visible: Vec<NetworkGroup> = ordered.iter().take(self.network_limit).cloned().collect();
         self.network_rendered = visible.clone();
         let width = ui.available_width();
-        let groups_max = (self.viewport_height(ui) - 470.0).max(150.0);
+        let groups_max = (self.viewport_height(ui) - 470.0).max(340.0);
+        let open = self.settings.network_traffic_open;
         let frame = panel_frame(theme);
         frame.show(ui, |ui| {
             ui.set_width(width - 2.0);
@@ -267,8 +166,20 @@ impl PulseApp {
             // Title row with actions.
             let (row, _) = ui.allocate_exact_size(Vec2::new(width - 2.0, 71.0), Sense::hover());
             let painter = ui.painter().clone();
-            let tools = title_row(&painter, theme, row, "Application traffic", "Current endpoints and packet traffic grouped into apps and background processes");
-            let mut right = tools.right();
+            // The whole row folds the list; the buttons are added later, so they stay on top.
+            if ui.interact(row, Id::unique("pulse-network-traffic"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                self.settings.network_traffic_open = !open;
+                self.save_settings();
+            }
+            // Folded, the panel's own edge replaces the line under the heading.
+            let heading = if open { painter.clone() } else { painter.with_clip_rect(row.with_max_y(row.bottom() - 2.0).intersect(painter.clip_rect())) };
+            let tools = title_row(&heading, theme, row, "Application traffic", "Current endpoints and packet traffic grouped into apps and background processes");
+            let chevron = Pos2::new(tools.right() - 4.0, tools.center().y);
+            w::chevron(&painter, chevron, 12.0, if open { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 }, if open { theme.accent } else { theme.muted });
+            if !open {
+                return;
+            }
+            let mut right = chevron.x - 20.0;
             if !self.narrow() {
                 let label = "Refresh";
                 let bw = w::button_width(&painter, label, theme.overall);
@@ -295,7 +206,11 @@ impl PulseApp {
 
             // Groups.
             egui::Frame::new().inner_margin(10).show(ui, |ui| {
-                egui::ScrollArea::vertical().id_salt("pulse-network-groups").max_height(groups_max - 20.0).auto_shrink([false, true]).show(ui, |ui| {
+                // The list fills what is left of the window. When the cards above leave too
+                // little, it takes a full height of its own and the page scrolls instead.
+                let left_over = ui.available_height();
+                let minimum = if left_over < 340.0 { groups_max - 20.0 } else { 64.0 };
+                egui::ScrollArea::vertical().id_salt("pulse-network-groups").max_height(groups_max - 20.0).min_scrolled_height(minimum).auto_shrink([false, true]).show(ui, |ui| {
                     ui.set_width(width - 22.0);
                     ui.spacing_mut().item_spacing.y = 8.0;
                     if visible.is_empty() {

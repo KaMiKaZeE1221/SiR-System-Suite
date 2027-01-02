@@ -458,6 +458,58 @@ impl NetworkPolicy {
     }
 }
 
+/// A limit on everything this PC sends and receives, next to the per-app limits.
+/// The amounts are kept while it is off, so it can be switched back on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlobalLimit {
+    pub enabled: bool,
+    pub upload_bps: f64,
+    pub download_bps: f64,
+    /// False leaves traffic inside the local network at full speed.
+    pub include_lan: bool,
+}
+
+impl Default for GlobalLimit {
+    fn default() -> Self {
+        Self { enabled: false, upload_bps: 0.0, download_bps: 0.0, include_lan: true }
+    }
+}
+
+impl GlobalLimit {
+    /// Slower than this, Windows itself stops working properly online.
+    pub const MINIMUM_BPS: f64 = 64_000.0;
+
+    pub fn from_value(value: &Value) -> Self {
+        let amount = |key: &str| match num(value, key) {
+            bps if bps > 0.0 => bps.round().clamp(Self::MINIMUM_BPS, 10_000_000_000.0),
+            _ => 0.0,
+        };
+        Self {
+            enabled: flag(value, "enabled"),
+            upload_bps: amount("uploadBps"),
+            download_bps: amount("downloadBps"),
+            include_lan: value.get("includeLan") != Some(&Value::Bool(false)),
+        }
+    }
+
+    pub fn to_value(&self) -> Value {
+        serde_json::json!({
+            "enabled": self.enabled,
+            "uploadBps": self.upload_bps,
+            "downloadBps": self.download_bps,
+            "includeLan": self.include_lan,
+        })
+    }
+
+    pub fn has_amount(&self) -> bool {
+        self.upload_bps > 0.0 || self.download_bps > 0.0
+    }
+
+    pub fn active(&self) -> bool {
+        self.enabled && self.has_amount()
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct TrafficItem {
     pub path: String,
@@ -498,6 +550,9 @@ pub struct DriverStatus {
     pub average_batch_size: f64,
     pub average_scheduler_batch_size: f64,
     pub codel_target_ms: f64,
+    pub upload_bytes: f64,
+    pub download_bytes: f64,
+    pub queue_delay_ms: f64,
     pub aqm_profile: String,
     pub download_shaping: bool,
 }
@@ -776,6 +831,12 @@ mod tests {
         assert_eq!(locale_number(1_234_567.0), "1,234,567");
         assert_eq!(network_rate_value(1_500_000.0), "1.5 Mbps");
         assert_eq!(network_rate_value(0.0), "Unlimited");
+        let limit = GlobalLimit { enabled: true, upload_bps: 0.0, download_bps: 5e7, include_lan: false };
+        assert_eq!(GlobalLimit::from_value(&limit.to_value()), limit);
+        assert!(limit.active());
+        assert!(!GlobalLimit::from_value(&Value::Null).active());
+        assert!(GlobalLimit::from_value(&Value::Null).include_lan);
+        assert_eq!(GlobalLimit::from_value(&serde_json::json!({ "downloadBps": 10 })).download_bps, GlobalLimit::MINIMUM_BPS);
         assert_eq!(network_endpoint("::1", 80), "[::1]:80");
         assert_eq!(format_link_speed(1e9), "1.0 Gbps");
     }

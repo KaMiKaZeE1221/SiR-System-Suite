@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::backend::Shared;
 use crate::model::{
-    DriverStatus, NetworkConnection, NetworkPolicy, TrafficItem, as_array, flag, num, text,
+    DriverStatus, GlobalLimit, NetworkConnection, NetworkPolicy, TrafficItem, as_array, flag, num, text,
 };
 use crate::platform;
 use crate::ps::{self, ps_quote};
@@ -76,9 +76,23 @@ fn policy_names(id: &str) -> (String, String, String) {
     )
 }
 
-pub fn write_engine_policies(shared: &Shared, policies: &BTreeMap<String, NetworkPolicy>) -> usize {
+/// The policy file's line for the global bandwidth limit: `*` in place of an executable, the
+/// two rates, and whether the local network counts.
+fn global_limit_line(limit: &GlobalLimit) -> Option<String> {
+    limit.active().then(|| {
+        format!(
+            "{}\t{}\t{}\t{}",
+            hex("*"),
+            limit.upload_bps.round().max(0.0) as u64,
+            limit.download_bps.round().max(0.0) as u64,
+            u8::from(limit.include_lan)
+        )
+    })
+}
+
+pub fn write_engine_policies(shared: &Shared, policies: &BTreeMap<String, NetworkPolicy>, global: &GlobalLimit) {
     let _ = std::fs::create_dir_all(&shared.config_dir);
-    let lines: Vec<String> = policies
+    let mut lines: Vec<String> = policies
         .values()
         .filter(|policy| policy.upload_bps > 0.0 || policy.download_bps > 0.0)
         .map(|policy| {
@@ -90,12 +104,12 @@ pub fn write_engine_policies(shared: &Shared, policies: &BTreeMap<String, Networ
             )
         })
         .collect();
+    lines.extend(global_limit_line(global));
     let mut body = lines.join("\n");
     if !lines.is_empty() {
         body.push('\n');
     }
     let _ = std::fs::write(policy_file(shared), body);
-    lines.len()
 }
 
 #[derive(Debug)]
@@ -380,8 +394,9 @@ fn sync_engine(
     start: bool,
     elevated_commands: &[String],
     policies: &BTreeMap<String, NetworkPolicy>,
-) -> Result<(Option<Value>, usize), String> {
-    let count = write_engine_policies(shared, policies);
+    global: &GlobalLimit,
+) -> Result<(), String> {
+    write_engine_policies(shared, policies, global);
     let mut runtime = runtime_status();
     if runtime.is_none() && start && elevated_commands.is_empty() {
         runtime = start_engine_through_task(shared);
@@ -401,10 +416,12 @@ fn sync_engine(
         sync_engine_config(shared);
         send_command(
             &format!("SYNC\t{}", policy_file(shared).to_string_lossy()),
-            Duration::from_millis(1500),
+            // The engine opens a file written a moment ago, which Windows can hold up
+            // for seconds (3.8 s measured). Giving up sooner undid a limit that was fine.
+            Duration::from_secs(12),
         )?;
     }
-    Ok((runtime, count))
+    Ok(())
 }
 
 fn stop_engine() -> Result<(), String> {
@@ -449,16 +466,32 @@ pub fn driver_status(shared: &Shared) -> DriverStatus {
         && service_path
             .to_lowercase()
             .ends_with(&driver.to_string_lossy().to_lowercase());
-    let r = |key: &str| num(&runtime, key);
-    let queue_mode = text(&runtime, "queueMode");
-    let capture_mode = text(&runtime, "captureMode");
-    DriverStatus {
+    let mut status = DriverStatus {
         installed,
         running,
         package_present,
         package_ready,
         signature,
         version: "2.2.2".into(),
+        aqm_profile: engine_config(&shared.network_flags().1).profile.into(),
+        download_shaping: package_ready,
+        ..Default::default()
+    };
+    apply_runtime(&mut status, &runtime);
+    status
+}
+
+/// Live engine readings for the graphs: one quick pipe call, no driver checks.
+pub fn engine_sample() -> Option<Value> {
+    send_command_once("STATUS", Duration::from_millis(400)).ok()
+}
+
+/// Fills in everything the running engine reports about itself.
+pub fn apply_runtime(status: &mut DriverStatus, runtime: &Value) {
+    let r = |key: &str| num(runtime, key);
+    let queue_mode = text(runtime, "queueMode");
+    let capture_mode = text(runtime, "captureMode");
+    *status = DriverStatus {
         policies: r("policies"),
         queued_bytes: r("queuedBytes"),
         queue_mode: if queue_mode.is_empty() { "FQ-CoDel".into() } else { queue_mode },
@@ -482,9 +515,11 @@ pub fn driver_status(shared: &Shared) -> DriverStatus {
         average_batch_size: r("averageBatchSize"),
         average_scheduler_batch_size: r("averageSchedulerBatchSize"),
         codel_target_ms: r("coDelTargetMs"),
-        aqm_profile: engine_config(&shared.network_flags().1).profile.into(),
-        download_shaping: package_ready,
-    }
+        upload_bytes: r("uploadBytes"),
+        download_bytes: r("downloadBytes"),
+        queue_delay_ms: r("queueDelayUs") / 1000.0,
+        ..std::mem::take(status)
+    };
 }
 
 pub fn install_driver(shared: &Shared) -> Result<DriverStatus, String> {
@@ -501,7 +536,7 @@ pub fn install_driver(shared: &Shared) -> Result<DriverStatus, String> {
     }
     if !status.running {
         let policies = shared.policies();
-        sync_engine(shared, true, &[], &policies)?;
+        sync_engine(shared, true, &[], &policies, &shared.global_limit())?;
     }
     let updated = driver_status(shared);
     if !updated.running {
@@ -816,6 +851,42 @@ pub fn load_policies(config_dir: &std::path::Path) -> BTreeMap<String, NetworkPo
     }
 }
 
+fn global_limit_file(config_dir: &std::path::Path) -> PathBuf {
+    config_dir.join("network-global-limit.json")
+}
+
+pub fn load_global_limit(config_dir: &std::path::Path) -> GlobalLimit {
+    std::fs::read_to_string(global_limit_file(config_dir))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .map(|value| GlobalLimit::from_value(&value))
+        .unwrap_or_default()
+}
+
+fn save_global_limit(shared: &Shared, limit: GlobalLimit) {
+    let _ = std::fs::create_dir_all(&shared.config_dir);
+    if let Ok(text) = serde_json::to_string_pretty(&limit.to_value()) {
+        let _ = std::fs::write(global_limit_file(&shared.config_dir), text);
+    }
+    shared.set_global_limit(limit);
+}
+
+/// Sets or switches off the limit on the whole PC's traffic. The per-app limits stay.
+pub fn apply_global_limit(shared: &Shared, limit: &GlobalLimit) -> Result<GlobalLimit, String> {
+    bus::log::info("Network Control", if limit.active() { "Applying the global bandwidth limit" } else { "Switching off the global bandwidth limit" });
+    let limit = GlobalLimit::from_value(&limit.to_value());
+    if limit.active() && !driver_status(shared).package_ready {
+        return Err("Bandwidth limiting requires the bundled signed WinDivert packet engine.".into());
+    }
+    let policies = shared.policies();
+    if let Err(error) = sync_engine(shared, limit.active(), &[], &policies, &limit) {
+        write_engine_policies(shared, &policies, &shared.global_limit());
+        return Err(error);
+    }
+    save_global_limit(shared, limit.clone());
+    Ok(limit)
+}
+
 pub fn apply_policies(shared: &Shared, values: &[NetworkPolicy]) -> Result<Vec<NetworkPolicy>, String> {
     bus::log::info("Network Control", format!("Applying {} app rule(s)", values.len()));
     let policies = values.iter().map(normalize_policy).collect::<Result<Vec<_>, _>>()?;
@@ -839,9 +910,10 @@ pub fn apply_policies(shared: &Shared, values: &[NetworkPolicy]) -> Result<Vec<N
             commands.extend(policy_rule_commands(policy));
         }
     }
-    let needs_engine = updated.values().any(|item| item.upload_bps > 0.0 || item.download_bps > 0.0);
-    if let Err(error) = sync_engine(shared, needs_engine, &commands, &updated) {
-        write_engine_policies(shared, &current);
+    let global = shared.global_limit();
+    let needs_engine = global.active() || updated.values().any(|item| item.upload_bps > 0.0 || item.download_bps > 0.0);
+    if let Err(error) = sync_engine(shared, needs_engine, &commands, &updated, &global) {
+        write_engine_policies(shared, &current, &global);
         return Err(error);
     }
     save_policies(shared, &updated);
@@ -877,7 +949,7 @@ pub fn remove_policies(shared: &Shared, paths: &[String]) -> Result<(), String> 
             })
         })
         .collect();
-    sync_engine(shared, false, &commands, &updated)?;
+    sync_engine(shared, false, &commands, &updated, &shared.global_limit())?;
     save_policies(shared, &updated);
     shared.set_policies(updated);
     Ok(())
@@ -902,7 +974,9 @@ pub fn clear_policies(shared: &Shared) -> Result<(), String> {
     }
     let empty = BTreeMap::new();
     save_policies(shared, &empty);
-    write_engine_policies(shared, &empty);
+    let global = GlobalLimit { enabled: false, ..shared.global_limit() };
+    write_engine_policies(shared, &empty, &global);
+    save_global_limit(shared, global);
     shared.set_policies(empty);
     Ok(())
 }
@@ -952,6 +1026,14 @@ mod tests {
     fn hex_round_trip() {
         let path = "c:\\program files\\app\\app.exe";
         assert_eq!(unhex(&hex(path)), path);
+    }
+
+    #[test]
+    fn global_limit_is_one_more_policy_line() {
+        let limit = GlobalLimit { enabled: true, upload_bps: 2e7, download_bps: 1e8, include_lan: false };
+        assert_eq!(global_limit_line(&limit).unwrap(), "2a\t20000000\t100000000\t0");
+        assert_eq!(global_limit_line(&GlobalLimit { enabled: false, ..limit.clone() }), None);
+        assert_eq!(global_limit_line(&GlobalLimit { upload_bps: 0.0, download_bps: 0.0, ..limit }), None);
     }
 
     #[test]

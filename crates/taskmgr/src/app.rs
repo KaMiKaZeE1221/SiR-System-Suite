@@ -11,7 +11,7 @@ use eframe::egui::{self, Pos2, TextureHandle};
 use crate::backend::{self, Backend, IconChoice, SchedulingUpdate, Shared, SnapshotOptions};
 use crate::icons::{Icon, IconStore};
 use crate::model::{
-    DriverStatus, GpuEngine, GpuMetric, NetworkConnection, NetworkPolicy, Process, ProcessDetail, Scheduling,
+    DriverStatus, GlobalLimit, GpuEngine, GpuMetric, NetworkConnection, NetworkPolicy, Process, ProcessDetail, Scheduling,
     Service, Snapshot, StaticInfo, TaskManagerReplacement, TrafficItem, User, format_affinity, format_priority,
     friendly_name, network_endpoint, parse_mask, process_identity,
 };
@@ -252,6 +252,59 @@ pub struct PolicyModal {
     pub removing: bool,
 }
 
+/// The global bandwidth limit dialog.
+pub struct GlobalLimitModal {
+    pub upload: String,
+    pub upload_unit: String,
+    pub download: String,
+    pub download_unit: String,
+    pub include_lan: bool,
+    pub focus: bool,
+}
+
+/// One second of packet engine activity, for the 60-second graphs.
+#[derive(Clone, Copy, Debug)]
+pub struct EnginePoint {
+    pub at: Instant,
+    /// Bits per second the engine delivered.
+    pub download: f64,
+    pub upload: f64,
+    /// Packets per second that went straight through, and that had to wait.
+    pub direct: f64,
+    pub held: f64,
+    pub delay_ms: f64,
+    pub dropped: f64,
+}
+
+/// How far back the packet engine graphs reach.
+pub const ENGINE_WINDOW: Duration = Duration::from_secs(60);
+
+/// Text and unit (`"1000"` or `"1000000"`) of a limit's input field.
+fn rate_fields(bps: f64) -> (String, String) {
+    let unit = if bps == 0.0 || bps >= 1e6 { 1e6 } else { 1e3 };
+    let value = if bps == 0.0 { String::new() } else { crate::model::to_fixed(bps / unit, if bps % unit != 0.0 { 1 } else { 0 }) };
+    (value, unit.to_string())
+}
+
+pub fn parse_rate(value: &str, unit: &str) -> f64 {
+    (value.trim().parse::<f64>().unwrap_or(0.0) * unit.parse::<f64>().unwrap_or(1000.0)).round()
+}
+
+/// What happened between two engine readings; None when the engine restarted.
+pub fn engine_point(previous: &DriverStatus, current: &DriverStatus, at: Instant, seconds: f64) -> Option<EnginePoint> {
+    let rate = |before: f64, after: f64| (after - before) / seconds.max(0.001);
+    let point = EnginePoint {
+        at,
+        download: rate(previous.download_bytes, current.download_bytes) * 8.0,
+        upload: rate(previous.upload_bytes, current.upload_bytes) * 8.0,
+        direct: rate(previous.fast_path_packets, current.fast_path_packets),
+        held: rate(previous.queued_policy_packets, current.queued_policy_packets),
+        delay_ms: current.queue_delay_ms,
+        dropped: rate(previous.dropped_packets, current.dropped_packets),
+    };
+    [point.download, point.upload, point.direct, point.held, point.dropped].iter().all(|value| *value >= 0.0).then_some(point)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct MenuAnchor {
     pub pos: Pos2,
@@ -295,6 +348,8 @@ pub enum Event {
         snapshot: Option<Snapshot>,
     },
     DriverStatus(DriverStatus),
+    EngineSample(Option<serde_json::Value>),
+    GlobalLimitApplied(Result<GlobalLimit, String>),
     EngineAutostart(Result<(DriverStatus, bool), String>),
     NetworkEnabled { with_driver: bool, result: Result<Option<DriverStatus>, String> },
     EngineStopped(Result<DriverStatus, String>),
@@ -394,6 +449,13 @@ pub struct PulseApp {
     pub network_sort: String,
     pub network_rendered: Vec<NetworkGroup>,
     pub network_engine_open: bool,
+    pub global_limit: GlobalLimit,
+    pub global_limit_busy: bool,
+    pub global_limit_modal: Option<GlobalLimitModal>,
+    pub engine_points: std::collections::VecDeque<EnginePoint>,
+    engine_reading: Option<(Instant, DriverStatus)>,
+    engine_sampled_at: Option<Instant>,
+    engine_sampling: bool,
     pub network_toggle_busy: bool,
     pub closing_connection: Option<usize>,
 
@@ -544,6 +606,13 @@ impl PulseApp {
             network_sort: settings.network_sort.key.clone(),
             network_rendered: Vec::new(),
             network_engine_open: false,
+            global_limit: backend.shared.global_limit(),
+            global_limit_busy: false,
+            global_limit_modal: None,
+            engine_points: std::collections::VecDeque::new(),
+            engine_reading: None,
+            engine_sampled_at: None,
+            engine_sampling: false,
             network_toggle_busy: false,
             closing_connection: None,
             task_manager: TaskManagerReplacement {
@@ -1408,6 +1477,59 @@ impl PulseApp {
         self.backend.spawn(|shared| Event::DriverStatus(network::driver_status(shared)));
     }
 
+    /// Reads the engine once a second while its graphs are on screen.
+    fn drive_engine_samples(&mut self, ctx: &egui::Context) {
+        if self.page != Page::Network || self.document_hidden() || !self.settings.network_tools_enabled || !self.network_driver.running {
+            return;
+        }
+        let wait = self.engine_sampled_at.map_or(Duration::ZERO, |at| Duration::from_secs(1).saturating_sub(at.elapsed()));
+        if wait.is_zero() {
+            if !self.engine_sampling {
+                self.engine_sampling = true;
+                self.engine_sampled_at = Some(Instant::now());
+                self.backend.spawn(|_| Event::EngineSample(network::engine_sample()));
+            }
+            ctx.request_repaint_after(Duration::from_secs(1));
+        } else {
+            ctx.request_repaint_after(wait);
+        }
+    }
+
+    fn on_engine_sample(&mut self, sample: Option<serde_json::Value>) {
+        self.engine_sampling = false;
+        let Some(sample) = sample else { return };
+        network::apply_runtime(&mut self.network_driver, &sample);
+        let now = Instant::now();
+        if let Some((at, previous)) = &self.engine_reading {
+            let elapsed = now.duration_since(*at);
+            // A longer pause (another page was open) is a gap, not one long second.
+            if elapsed < Duration::from_secs(5)
+                && let Some(point) = engine_point(previous, &self.network_driver, now, elapsed.as_secs_f64())
+            {
+                self.engine_points.push_back(point);
+            }
+        }
+        self.engine_reading = Some((now, self.network_driver.clone()));
+        while self.engine_points.front().is_some_and(|point| now.duration_since(point.at) > ENGINE_WINDOW + Duration::from_secs(5)) {
+            self.engine_points.pop_front();
+        }
+    }
+
+    pub fn open_global_limit(&mut self) {
+        let (upload, upload_unit) = rate_fields(self.global_limit.upload_bps);
+        let (download, download_unit) = rate_fields(self.global_limit.download_bps);
+        self.global_limit_modal =
+            Some(GlobalLimitModal { upload, upload_unit, download, download_unit, include_lan: self.global_limit.include_lan, focus: true });
+    }
+
+    pub fn apply_global_limit(&mut self, limit: GlobalLimit) {
+        if self.global_limit_busy {
+            return;
+        }
+        self.global_limit_busy = true;
+        self.backend.spawn(move |shared| Event::GlobalLimitApplied(network::apply_global_limit(shared, &limit)));
+    }
+
     /// `loadNetworkConnections`; returns whether a request was started.
     pub fn load_network(&mut self, force: bool) -> bool {
         if !self.settings.network_tools_enabled || self.network_loading {
@@ -2065,6 +2187,19 @@ impl PulseApp {
                 }
             }
             Event::DriverStatus(status) => self.network_driver = status,
+            Event::EngineSample(sample) => self.on_engine_sample(sample),
+            Event::GlobalLimitApplied(result) => {
+                self.global_limit_busy = false;
+                match result {
+                    Ok(limit) => {
+                        self.toast(if limit.active() { "Global bandwidth limit applied" } else { "Global bandwidth limit switched off" }, false);
+                        self.global_limit = limit;
+                        self.global_limit_modal = None;
+                        self.refresh_driver_status();
+                    }
+                    Err(error) => self.toast(error, true),
+                }
+            }
             Event::EngineAutostart(result) => match result {
                 Ok((status, started)) => {
                     self.network_driver = status;
@@ -2112,6 +2247,7 @@ impl PulseApp {
                 match result {
                     Ok(()) => {
                         self.network_policies.clear();
+                        self.global_limit = self.shared().global_limit();
                         self.settings.network_tools_enabled = false;
                         self.settings.network_start_engine_on_launch = false;
                         self.save_settings();
@@ -2624,6 +2760,7 @@ impl PulseApp {
         }
         self.handle_window_state(ctx);
         self.drive_schedule(ctx);
+        self.drive_engine_samples(ctx);
         let before = self.toasts.len();
         self.toasts.retain(|toast| toast.created.elapsed() < toast.lifetime());
         if let Some(next) = self.toasts.iter().map(|toast| toast.lifetime().saturating_sub(toast.created.elapsed())).min() {
@@ -2648,6 +2785,7 @@ impl eframe::App for PulseApp {
         }
         self.handle_window_state(ctx);
         self.drive_schedule(ctx);
+        self.drive_engine_samples(ctx);
         let before = self.toasts.len();
         self.toasts.retain(|toast| toast.created.elapsed() < toast.lifetime());
         if let Some(next) = self.toasts.iter().map(|toast| toast.lifetime().saturating_sub(toast.created.elapsed())).min() {

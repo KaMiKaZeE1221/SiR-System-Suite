@@ -118,6 +118,7 @@ impl PulseApp {
             self.detail_modal = None;
             self.affinity_modal = None;
             self.policy_modal = None;
+            self.global_limit_modal = None;
             self.driver_modal = false;
             self.system_monitor_modal = false;
             self.context_menu = None;

@@ -205,6 +205,8 @@ pub struct UiSettings {
     pub network_aqm_profile: String,
     pub network_refresh_interval: u64,
     pub network_sort: Sort,
+    /// Whether the Network page's Application traffic list is unfolded.
+    pub network_traffic_open: bool,
     pub network_start_engine_on_launch: bool,
 }
 
@@ -239,6 +241,7 @@ impl Default for UiSettings {
             network_aqm_profile: "balanced".into(),
             network_refresh_interval: 2500,
             network_sort: Sort::new("network", -1),
+            network_traffic_open: true,
             network_start_engine_on_launch: false,
         }
     }
@@ -388,6 +391,7 @@ impl UiSettings {
         settings.detail_sort = Sort::normalize(saved.get("detailSort"), Table::Details, Sort::new("name", 1));
         settings.network_tools_enabled = get_bool("networkToolsEnabled").unwrap_or(false);
         settings.network_start_engine_on_launch = get_bool("networkStartEngineOnLaunch").unwrap_or(false);
+        settings.network_traffic_open = get_bool("networkTrafficOpen").unwrap_or(true);
         settings.network_aqm_profile = get_string("networkAqmProfile")
             .filter(|value| ["latency", "balanced", "throughput"].contains(&value.as_str()))
             .unwrap_or_else(|| "balanced".into());
@@ -452,6 +456,7 @@ impl UiSettings {
             "networkAqmProfile": self.network_aqm_profile,
             "networkRefreshInterval": self.network_refresh_interval,
             "networkSort": self.network_sort.to_value(),
+            "networkTrafficOpen": self.network_traffic_open,
             "networkStartEngineOnLaunch": self.network_start_engine_on_launch,
         })
     }
