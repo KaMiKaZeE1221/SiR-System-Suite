@@ -17,15 +17,7 @@ FQ-CoDel combines a scheduler, which decides *whose* packet goes next, with a qu
 
 CoDel looks at how long the packet at the *front* of a queue has waited. Queue length in bytes is not used, because a long queue at high speed can still be a short wait.
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> Fine
-    Fine --> Watching: wait ≥ target
-    Watching --> Fine: wait < target
-    Watching --> Dropping: still ≥ target after the interval
-    Dropping --> Fine: wait < target
-```
+![CoDel moves from fine to watching to dropping, and back once the wait is below the target](../images/codel-states.svg)
 
 While *dropping*, a packet is taken from the front of the queue each time the next drop is due. The gap to the next one shrinks with the number of drops so far, *n*:
 

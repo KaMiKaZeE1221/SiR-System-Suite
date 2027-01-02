@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 790 200" width="790" height="200" role="img" aria-label="CoDel states: fine, watching and dropping" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>CoDel states: fine, watching and dropping</title>
+<rect x="0" y="0" width="790" height="200" rx="12" fill="#12151b" />
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1L9 5L1 9" fill="none" stroke="#a9b2c0" stroke-width="1.8"/></marker></defs>
+<rect x="24" y="70" width="130" height="48" rx="8" fill="#1b1f27" stroke="#3ccb7f" stroke-width="2"/><text x="89" y="99" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Fine</text>
+<path d="M156 84H316" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<text x="236" y="76" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="middle">wait reaches the target</text>
+<path d="M320 106H160" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<text x="236" y="126" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="middle">wait below the target</text>
+<rect x="320" y="70" width="130" height="48" rx="8" fill="#1b1f27" stroke="#5aa9e6" stroke-width="2"/><text x="385" y="99" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Watching</text>
+<path d="M452 94H632" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<text x="542" y="68" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="middle">still at or above it</text>
+<text x="542" y="84" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="middle">after the interval</text>
+<rect x="636" y="70" width="130" height="48" rx="8" fill="#1b1f27" stroke="#f2706b" stroke-width="2"/><text x="701" y="99" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Dropping</text>
+<path d="M701 120V160H89V124" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<text x="395" y="180" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="middle">wait below the target</text>
+<text x="89" y="44" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="middle">Start</text>
+<path d="M89 50V66" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+</svg>

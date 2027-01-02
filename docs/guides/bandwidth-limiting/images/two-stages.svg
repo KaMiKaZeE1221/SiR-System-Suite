@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 796 172" width="796" height="172" role="img" aria-label="Traffic of an app with its own limit passes the app limit and then the global limit" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>Traffic of an app with its own limit passes the app limit and then the global limit</title>
+<rect x="0" y="0" width="796" height="172" rx="12" fill="#12151b" />
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1L9 5L1 9" fill="none" stroke="#a9b2c0" stroke-width="1.8"/></marker></defs>
+<rect x="24" y="24" width="150" height="48" rx="8" fill="#1b1f27" stroke="#5aa9e6" stroke-width="2"/><text x="99" y="53" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">App with a limit</text>
+<path d="M176 48H226" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<rect x="230" y="24" width="130" height="48" rx="8" fill="#1b1f27" stroke="#f0a35e" stroke-width="2"/><text x="295" y="53" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">App limit</text>
+<path d="M362 48H400L440 74H472" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<rect x="24" y="100" width="150" height="48" rx="8" fill="#1b1f27" stroke="#5aa9e6" stroke-width="2"/><text x="99" y="129" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Every other app</text>
+<path d="M176 124H400L440 98H472" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<rect x="476" y="62" width="140" height="48" rx="8" fill="#1b1f27" stroke="#f0a35e" stroke-width="2"/><text x="546" y="91" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Global limit</text>
+<path d="M618 86H668" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<rect x="672" y="62" width="100" height="48" rx="8" fill="#1b1f27" stroke="#3ccb7f" stroke-width="2"/><text x="722" y="91" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Network</text>
+</svg>

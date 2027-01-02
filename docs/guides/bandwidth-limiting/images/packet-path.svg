@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 896 336" width="896" height="336" role="img" aria-label="Path of a packet: packets without a limit stay in Windows; the others are sent straight on, queued or dropped" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<title>Path of a packet: packets without a limit stay in Windows; the others are sent straight on, queued or dropped</title>
+<rect x="0" y="0" width="896" height="336" rx="12" fill="#12151b" />
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1L9 5L1 9" fill="none" stroke="#a9b2c0" stroke-width="1.8"/></marker></defs>
+<rect x="24" y="110" width="90" height="48" rx="8" fill="#1b1f27" stroke="#39404d" stroke-width="2"/><text x="69" y="139" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Packet</text>
+<path d="M116 134H152" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<rect x="156" y="110" width="130" height="48" rx="8" fill="#1b1f27" stroke="#5aa9e6" stroke-width="2"/><text x="221" y="139" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Has a limit?</text>
+<path d="M221 108V76" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<text x="230" y="97" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="start">no</text>
+<rect x="146" y="24" width="150" height="48" rx="8" fill="#1b1f27" stroke="#3ccb7f" stroke-width="2"/><text x="221" y="53" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Stays in Windows</text>
+<path d="M288 134H332" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<text x="310" y="126" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="middle">yes</text>
+<rect x="336" y="110" width="170" height="48" rx="8" fill="#1b1f27" stroke="#5aa9e6" stroke-width="2"/><text x="421" y="131" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Allowance left and</text><text x="421" y="149" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">nothing waiting?</text>
+<path d="M421 108V76" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<text x="430" y="97" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="start">yes</text>
+<rect x="346" y="24" width="150" height="48" rx="8" fill="#1b1f27" stroke="#3ccb7f" stroke-width="2"/><text x="421" y="53" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Sent straight on</text>
+<path d="M508 134H552" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<text x="530" y="126" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="middle">no</text>
+<rect x="556" y="110" width="150" height="48" rx="8" fill="#1b1f27" stroke="#5aa9e6" stroke-width="2"/><text x="631" y="139" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Limiting type</text>
+<path d="M706 134H820V252" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<text x="760" y="126" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="middle">Policing</text>
+<path d="M631 160V204" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<text x="640" y="187" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="start">all others</text>
+<rect x="556" y="208" width="150" height="48" rx="8" fill="#1b1f27" stroke="#f0a35e" stroke-width="2"/><text x="631" y="237" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Queue</text>
+<path d="M554 232H500" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" />
+<rect x="336" y="208" width="160" height="48" rx="8" fill="#1b1f27" stroke="#3ccb7f" stroke-width="2"/><text x="416" y="237" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Sent when it is due</text>
+<path d="M708 232H760V280H778" fill="none" stroke="#a9b2c0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#a)" stroke-dasharray="6 5"/>
+<text x="714" y="304" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="middle">too much</text>
+<text x="714" y="320" fill="#a9b2c0" font-size="13" font-weight="400" text-anchor="middle">waiting</text>
+<rect x="782" y="256" width="90" height="48" rx="8" fill="#1b1f27" stroke="#f2706b" stroke-width="2"/><text x="827" y="285" fill="#eef1f6" font-size="14" font-weight="600" text-anchor="middle">Dropped</text>
+</svg>

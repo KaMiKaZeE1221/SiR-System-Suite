@@ -10,18 +10,7 @@
 
 `PulseNetworkEngine.exe` uses the signed [WinDivert](https://github.com/basil00/WinDivert) 2.2.2 driver to take packets out of the Windows network stack, hold them if needed, and put them back.
 
-```mermaid
-flowchart LR
-    A[Packet] --> B{Has a limit?}
-    B -- no --> Z[Stays in Windows]
-    B -- yes --> C{Allowance left and<br/>nothing waiting?}
-    C -- yes --> S[Sent straight on]
-    C -- no --> D{Limiting type}
-    D -- Policing --> X[Dropped]
-    D -- all others --> Q[Queue]
-    Q --> T[Sent when it is due]
-    Q -. too much waiting .-> X
-```
+![Path of a packet: it stays in Windows, is sent straight on, waits in a queue, or is dropped](../images/packet-path.svg)
 
 The *sent straight on* path matters most in practice: while traffic stays below the limit, no packet has to wait, whichever type is chosen.
 
@@ -37,11 +26,7 @@ The *sent straight on* path matters most in practice: while traffic stays below 
 
 An app with its own limit passes two limiters when a global limit is set:
 
-```mermaid
-flowchart LR
-    G[Limited app] --> L1[App limit] --> L2[Global limit] --> N[Network]
-    O[Every other app] --> L2
-```
+![An app with its own limit passes the app limit first, then the global limit](../images/two-stages.svg)
 
 Upload and download have separate limiters in both stages. All of them use the same limiting type and settings.
 
